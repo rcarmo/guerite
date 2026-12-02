@@ -224,7 +224,7 @@ fn container_config(
         .and_then(|host| host.get("Runtime"))
         .cloned();
 
-    Ok(Map::from_iter([
+    let mut request = Map::from_iter([
         (
             "Hostname".into(),
             config.get("Hostname").cloned().unwrap_or(Value::Null),
@@ -277,7 +277,22 @@ fn container_config(
             config.get("StopTimeout").cloned().unwrap_or(Value::Null),
         ),
         ("Runtime".into(), runtime.unwrap_or(Value::Null)),
-    ]))
+    ]);
+    for key in [
+        "Entrypoint",
+        "Env",
+        "Healthcheck",
+        "MacAddress",
+        "NetworkingConfig",
+        "Runtime",
+        "StopTimeout",
+        "Volumes",
+    ] {
+        if request.get(key).is_some_and(Value::is_null) {
+            request.remove(key);
+        }
+    }
+    Ok(request)
 }
 
 fn validate_container_api(

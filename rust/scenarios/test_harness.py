@@ -244,6 +244,36 @@ class FakeEngineProtocolTests(unittest.TestCase):
             self.assertEqual(transcript["mutations"], [])
             self.assertTrue(transcript["errors"])
 
+    def test_rejected_mutation_captures_sanitized_private_request(self) -> None:
+        spec = base_spec()
+        spec["expected_mutations"] = ["create:new-app"]
+        spec["expected_mutation_requests"] = [
+            {
+                "method": "POST",
+                "query": {"name": "new-app"},
+                "body": {"Image": "expected"},
+            }
+        ]
+        with FakeEngine(spec, self.socket_path) as engine:
+            status, _, _ = self.request(
+                "POST",
+                "/v1.45/containers/create?name=new-app",
+                json.dumps(
+                    {
+                        "Image": "fixture-image",
+                        "Env": ["DEPLOYMENT_TOKEN=not-a-real-secret"],
+                        "Labels": {"auth": "private"},
+                    }
+                ).encode(),
+            )
+            self.assertEqual(status, 500)
+            rejected = engine.transcript.snapshot()["rejected_mutations"]
+            self.assertEqual(rejected[0]["request"]["body"]["Env"], ["<redacted>"])
+            self.assertEqual(
+                rejected[0]["request"]["body"]["Labels"]["auth"], "<redacted>"
+            )
+            self.assertEqual(rejected[0]["request"]["body"]["Image"], "fixture-image")
+
     def test_mutation_payload_mismatch_fails_before_effect(self) -> None:
         spec = base_spec()
         spec["expected_mutations"] = ["restart:app-0001"]
@@ -492,6 +522,107 @@ class NotificationSinkTests(unittest.TestCase):
 
 
 class ResultComparisonTests(unittest.TestCase):
+    @staticmethod
+    def comparison_fixture() -> tuple[dict, dict]:
+        provenance = {
+            "schema": PROVENANCE_SCHEMA,
+            "scenario": "example",
+            "sha256": "0" * 64,
+            "repository": str(REPOSITORY),
+            "role": ORACLE_ROLE,
+            "interpreter": str(PYTHON),
+            "command": [str(PYTHON), "-m", "guerite"],
+        }
+        transcript = {
+            "reads": ["version", "list:all", "inspect:app", "inspect-image:app-v1"],
+            "mutations": ["remove:old"],
+            "mutation_requests": [
+                {
+                    "method": "DELETE",
+                    "query": {"force": "true", "v": "False", "link": "False"},
+                    "body": None,
+                }
+            ],
+            "rejected_mutations": [],
+            "notifications": [],
+            "errors": [],
+        }
+
+        def result(role: str) -> dict:
+            copied_transcript = json.loads(json.dumps(transcript))
+            value = {
+                "passed": True,
+                "provenance": {**provenance, "role": role},
+                "model": {},
+                "state_files": {},
+                "transcript": copied_transcript,
+            }
+            value["comparison"] = {
+                "model": {},
+                "state_files": {},
+                "transcript": json.loads(json.dumps(transcript)),
+            }
+            return value
+
+        return result(ORACLE_ROLE), result(CANDIDATE_ROLE)
+
+    def test_remove_volume_true_is_never_normalized_as_absent(self) -> None:
+        left, right = self.comparison_fixture()
+        right["comparison"]["transcript"]["mutation_requests"][0]["query"] = {
+            "force": "true",
+            "v": "true",
+        }
+        self.assertFalse(compare_results(left, right))
+
+    def test_only_reviewed_protocol_differences_normalize(self) -> None:
+        left, right = self.comparison_fixture()
+        right["comparison"]["transcript"]["reads"] = [
+            "version",
+            "version",
+            "list:all",
+            "inspect:app",
+            "inspect:app",
+            "inspect-image:sha256:app-v1",
+        ]
+        right["comparison"]["transcript"]["mutation_requests"][0]["query"] = {
+            "force": "true"
+        }
+        self.assertTrue(compare_results(left, right))
+
+    def test_normalization_cannot_hide_effect_state_payload_or_hostname_changes(
+        self,
+    ) -> None:
+        left, right = self.comparison_fixture()
+        baseline = json.loads(json.dumps(right))
+        for mutator in [
+            lambda value: value["comparison"]["model"].update({"changed": True}),
+            lambda value: value["comparison"]["state_files"].update({"state.json": {}}),
+            lambda value: value["comparison"]["transcript"]["mutations"].append(
+                "start:new"
+            ),
+            lambda value: (
+                value["comparison"]["transcript"]["mutation_requests"][0][
+                    "body"
+                ].update({})
+                if False
+                else value["comparison"]["transcript"]["mutation_requests"][
+                    0
+                ].__setitem__("body", {"Image": "wrong"})
+            ),
+            lambda value: value["comparison"]["transcript"]["notifications"].append(
+                {"body": {"title": "Guerite on native-host"}}
+            ),
+            lambda value: value["comparison"]["transcript"]["reads"].append(
+                "list:other"
+            ),
+            lambda value: value["comparison"]["transcript"][
+                "rejected_mutations"
+            ].append({"operation": "create:x"}),
+        ]:
+            value = json.loads(json.dumps(baseline))
+            mutator(value)
+            self.assertFalse(compare_results(left, value))
+
     def test_comparison_orders_mutations_but_ignores_concurrent_read_order(
         self,
     ) -> None:

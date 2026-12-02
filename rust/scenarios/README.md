@@ -32,6 +32,8 @@ The JSON result records:
 - skipped coverage (which must otherwise be empty);
 - read transcript (negotiation, label lists, inspect, events, image inspection);
 - ordered Engine mutations, including pulls, with exact method/query/body records;
+- rejected mutation request method/query/body diagnostics, with sensitive keys and env values
+  redacted, including the expected counterpart for fixture-safe mismatch review;
 - final Engine model;
 - persisted `state*.json` files;
 - notification path, content type, and decoded JSON body;
@@ -61,7 +63,11 @@ python3 rust/scenarios/harness.py \
 ```
 
 Comparison requires one explicitly labeled `oracle` and one `candidate`, both passed, with the same
-repository, scenario name, scenario digest, and schema provenance. Interpreter and full command are
+repository, scenario name, scenario digest, and schema provenance. A narrow protocol normalization
+is applied only to: repeated shared Docker `version` negotiation, duplicate read-only inspect/list
+observations of the same objects, optional `sha256:` on inspect-image IDs, and absent versus explicit
+false `v`/`link` remove query flags. Mutation bodies, mutation order, force flags, model, persisted
+state, notification hostname/text, and all unreviewed payload/query differences remain exact. Interpreter and full command are
 recorded and validated as present, but may differ so an intended native binary can be compared with
 Python. It then treats ordered mutations and exact request details, notifications, errors, final
 model, and persisted state as semantic output. Read order is compared as a multiset because the event listener

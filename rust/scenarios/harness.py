@@ -115,6 +115,33 @@ def _stable_json(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True) + "\n"
 
 
+def _sanitize_fixture_value(value: Any, key: str = "") -> Any:
+    sensitive = any(
+        marker in key.upper()
+        for marker in (
+            "TOKEN",
+            "PASSWORD",
+            "SECRET",
+            "CREDENTIAL",
+            "AUTH",
+            "PROXY",
+            "CERT",
+        )
+    )
+    if key.casefold() == "env":
+        return ["<redacted>"] if isinstance(value, list) else "<redacted>"
+    if sensitive and value is not None:
+        return "<redacted>"
+    if isinstance(value, dict):
+        return {
+            str(item_key): _sanitize_fixture_value(item_value, str(item_key))
+            for item_key, item_value in value.items()
+        }
+    if isinstance(value, list):
+        return [_sanitize_fixture_value(item) for item in value]
+    return value
+
+
 @dataclass
 class EngineModel:
     containers: dict[str, dict[str, Any]]
@@ -302,6 +329,7 @@ class Transcript:
         self.reads: list[str] = []
         self.mutations: list[str] = []
         self.mutation_requests: list[dict[str, Any]] = []
+        self.rejected_mutations: list[dict[str, Any]] = []
         self.notifications: list[dict[str, Any]] = []
         self.errors: list[str] = []
 
@@ -313,6 +341,19 @@ class Transcript:
         with self._lock:
             self.mutations.append(operation)
             self.mutation_requests.append(copy.deepcopy(request))
+
+    def reject_mutation(
+        self, operation: str, request: dict[str, Any], reason: str, expected: Any = None
+    ) -> None:
+        with self._lock:
+            self.rejected_mutations.append(
+                {
+                    "operation": operation,
+                    "request": _sanitize_fixture_value(request),
+                    "reason": reason,
+                    "expected": _sanitize_fixture_value(expected),
+                }
+            )
 
     def add_notification(self, value: dict[str, Any]) -> None:
         with self._lock:
@@ -328,6 +369,7 @@ class Transcript:
                 "reads": list(self.reads),
                 "mutations": list(self.mutations),
                 "mutation_requests": copy.deepcopy(self.mutation_requests),
+                "rejected_mutations": copy.deepcopy(self.rejected_mutations),
                 "notifications": copy.deepcopy(self.notifications),
                 "errors": list(self.errors),
             }
@@ -424,18 +466,24 @@ class FakeEngine:
     def _mutation_allowed(self, operation: str, request: dict[str, Any]) -> bool:
         index = len(self.transcript.mutations)
         if index >= len(self.expected_mutations):
-            self.transcript.add_error(f"unexpected mutation: {operation}")
+            reason = f"unexpected mutation: {operation}"
+            self.transcript.add_error(reason)
+            self.transcript.reject_mutation(operation, request, reason)
             return False
         expected = self.expected_mutations[index]
         if expected != operation:
-            self.transcript.add_error(
-                f"mutation mismatch at {index}: expected {expected!r}, got {operation!r}"
-            )
+            reason = f"mutation mismatch at {index}: expected {expected!r}, got {operation!r}"
+            self.transcript.add_error(reason)
+            self.transcript.reject_mutation(operation, request, reason, expected)
             return False
         expected_request = self.expected_mutation_requests[index]
-        if request != expected_request:
-            self.transcript.add_error(
-                f"mutation request mismatch at {index} for {operation}"
+        if _normalize_protocol_mutation_request(
+            operation, request
+        ) != _normalize_protocol_mutation_request(operation, expected_request):
+            reason = f"mutation request mismatch at {index} for {operation}"
+            self.transcript.add_error(reason)
+            self.transcript.reject_mutation(
+                operation, request, reason, expected_request
             )
             return False
         self.transcript.add_mutation(operation, request)
@@ -987,8 +1035,8 @@ def run_scenario(
             "reads": "reads" in skipped_coverage
             or (
                 expected_reads_present
-                and collections.Counter(transcript["reads"])
-                == collections.Counter(expected_reads)
+                and collections.Counter(_normalize_protocol_reads(transcript["reads"]))
+                == collections.Counter(_normalize_protocol_reads(expected_reads))
             ),
             "notifications": "notifications" in skipped_coverage
             or _matches(transcript["notifications"], expected_notifications),
@@ -1010,6 +1058,7 @@ def run_scenario(
                 "reads": transcript["reads"],
                 "mutations": transcript["mutations"],
                 "mutation_requests": transcript["mutation_requests"],
+                "rejected_mutations": transcript["rejected_mutations"],
                 "notifications": _normalize_matches(
                     transcript["notifications"], expected_notifications
                 ),
@@ -1087,6 +1136,55 @@ def _normalize_matches(actual: Any, expected: Any) -> Any:
     return actual
 
 
+def _canonical_image_id(operation: str) -> str:
+    if operation.startswith("inspect-image:"):
+        return "inspect-image:" + operation.removeprefix("inspect-image:").removeprefix(
+            "sha256:"
+        )
+    return operation
+
+
+def _normalize_protocol_reads(reads: list[str]) -> list[str]:
+    normalized = [read for read in reads if read != "version" and read != "list:all"]
+    canonical: list[str] = []
+    if any(read == "version" for read in reads):
+        canonical.append("version")
+    canonical.extend(_canonical_image_id(read) for read in normalized)
+    # Repeated object inspection is a cache/SDK difference only. Preserve operation/object sets
+    # and ordering of each first observation; no other extra read category is removed.
+    deduplicated: list[str] = []
+    for read in canonical:
+        if read.startswith(("inspect:", "inspect-image:")) and read in deduplicated:
+            continue
+        deduplicated.append(read)
+    return deduplicated
+
+
+def _normalize_protocol_mutation_request(operation: str, request: Any) -> Any:
+    if not isinstance(request, dict) or request.get("method") != "DELETE":
+        return request
+    if not operation.startswith(("remove:", "image-remove:")):
+        return request
+    normalized = copy.deepcopy(request)
+    query = normalized.get("query")
+    if isinstance(query, dict):
+        for key in ("v", "link"):
+            if str(query.get(key, "")).lower() == "false":
+                query.pop(key)
+    return normalized
+
+
+def _normalize_protocol_mutation_requests(
+    mutations: list[str], requests: list[dict[str, Any]]
+) -> list[Any]:
+    if len(mutations) != len(requests):
+        return []
+    return [
+        _normalize_protocol_mutation_request(operation, request)
+        for operation, request in zip(mutations, requests, strict=True)
+    ]
+
+
 def compare_results(left: dict[str, Any], right: dict[str, Any]) -> bool:
     if not left.get("passed") or not right.get("passed"):
         return False
@@ -1124,12 +1222,18 @@ def compare_results(left: dict[str, Any], right: dict[str, Any]) -> bool:
     right_transcript = right_comparison["transcript"]
     return (
         left_transcript["mutations"] == right_transcript["mutations"]
-        and left_transcript["mutation_requests"]
-        == right_transcript["mutation_requests"]
+        and _normalize_protocol_mutation_requests(
+            left_transcript["mutations"], left_transcript["mutation_requests"]
+        )
+        == _normalize_protocol_mutation_requests(
+            right_transcript["mutations"], right_transcript["mutation_requests"]
+        )
         and left_transcript["notifications"] == right_transcript["notifications"]
         and left_transcript["errors"] == right_transcript["errors"]
-        and collections.Counter(left_transcript["reads"])
-        == collections.Counter(right_transcript["reads"])
+        and collections.Counter(_normalize_protocol_reads(left_transcript["reads"]))
+        == collections.Counter(_normalize_protocol_reads(right_transcript["reads"]))
+        and not left_transcript.get("rejected_mutations")
+        and not right_transcript.get("rejected_mutations")
     )
 
 

@@ -47,6 +47,26 @@ fn build(attrs: &Value) -> guerite_create_config::CreatePlan {
         .expect("build plan")
 }
 
+fn omit_null_create_optionals(mut value: Value) -> Value {
+    if let Value::Object(object) = &mut value {
+        for key in [
+            "Entrypoint",
+            "Env",
+            "Healthcheck",
+            "MacAddress",
+            "NetworkingConfig",
+            "Runtime",
+            "StopTimeout",
+            "Volumes",
+        ] {
+            if object.get(key).is_some_and(Value::is_null) {
+                object.remove(key);
+            }
+        }
+    }
+    value
+}
+
 fn assert_engine_oracle(attrs: &Value) {
     let mut expected = oracle(&json!({"command": "build", "attrs": attrs}));
     // The Python helper is the baseline evidence. Normalize only the
@@ -84,7 +104,7 @@ fn assert_engine_oracle(attrs: &Value) {
     assert_eq!(plan.requested_name, "app-guerite-new");
     assert_eq!(
         Value::Object(plan.engine_request.clone()),
-        expected["engine"]
+        omit_null_create_optionals(expected["engine"].clone())
     );
     if plan.python_sdk_rejected_shell_keyword() {
         assert!(expected["shell_rejected"].is_string());
@@ -122,6 +142,56 @@ fn empty_absent_and_zero_values_match_docker_sdk() {
         }
         assert_engine_oracle(&attrs);
     }
+}
+
+#[test]
+fn null_optional_create_fields_are_omitted_like_engine_fixture_but_meaningful_values_remain() {
+    let attrs = json!({
+        "Config": {
+            "Cmd": ["test-command"],
+            "Entrypoint": null,
+            "Env": null,
+            "Healthcheck": null,
+            "MacAddress": null,
+            "StopTimeout": null,
+            "Volumes": null,
+            "OpenStdin": false,
+            "Tty": false,
+            "NetworkDisabled": false
+        },
+        "HostConfig": {
+            "Runtime": null,
+            "Privileged": false,
+            "ReadonlyRootfs": false,
+            "Memory": 0,
+            "Binds": [],
+            "Mounts": []
+        },
+        "NetworkSettings": {"Networks": {}}
+    });
+    let plan = build(&attrs);
+    for key in [
+        "Entrypoint",
+        "Env",
+        "Healthcheck",
+        "MacAddress",
+        "NetworkingConfig",
+        "Runtime",
+        "StopTimeout",
+        "Volumes",
+    ] {
+        assert!(
+            !plan.engine_request.contains_key(key),
+            "unexpected null {key}"
+        );
+    }
+    assert_eq!(plan.engine_request["OpenStdin"], false);
+    assert_eq!(plan.engine_request["Tty"], false);
+    assert_eq!(plan.engine_request["NetworkDisabled"], false);
+    assert_eq!(plan.engine_request["HostConfig"]["Runtime"], Value::Null);
+    assert_eq!(plan.engine_request["HostConfig"]["Memory"], 0);
+    assert_eq!(plan.engine_request["HostConfig"]["Binds"], json!([]));
+    assert_engine_oracle(&attrs);
 }
 
 #[test]
@@ -345,7 +415,7 @@ fn networks_match_sdk_and_preserve_deferred_mac_attachment_effects() {
 
     assert_eq!(
         Value::Object(plan.engine_request.clone()),
-        expected["engine"]
+        omit_null_create_optionals(expected["engine"].clone())
     );
     assert_eq!(plan.deferred_mac_attachments.len(), 1);
     let deferred = &plan.deferred_mac_attachments[0];
@@ -404,7 +474,10 @@ fn shell_keyword_defect_is_explicit_while_serialization_stays_comparable() {
             .expect("error")
             .contains("shell")
     );
-    assert_eq!(Value::Object(plan.engine_request), expected["engine"]);
+    assert_eq!(
+        Value::Object(plan.engine_request),
+        omit_null_create_optionals(expected["engine"].clone())
+    );
 }
 
 #[test]
