@@ -1,0 +1,27 @@
+{
+  "unit": "guerite/__main__.py",
+  "files": 4,
+  "fingerprint": "9e9d90c3c928d349",
+  "loosened": {
+    "float_tolerance": null,
+    "ignore_key_order": false,
+    "messages": false
+  },
+  "cases": 213,
+  "cases_hash": "d47502ba8f0adb90",
+  "coverage": {
+    "lines": 199,
+    "reached": 34,
+    "files": [
+      {
+        "file": "guerite/__main__.py",
+        "lines": 199,
+        "reached": 34,
+        "missed": "36-43, 45-46, 50-54, 58-60, 64-67, 71-86, 122-125, 127, 129-134, 136-144, 146-157, 159-163, 166-172, 174, 176-183, 185-186, 190-217, 220-230, 232-245, 247-255, 257-260, 262-264, 266-267, 271"
+      }
+    ]
+  },
+  "generated": 213,
+  "dropped": 0,
+  "inapplicable": 0
+}

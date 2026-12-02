@@ -1,0 +1,10 @@
+[request]
+method = "GET"
+path = "/v1/%C4%B0stanbul"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"

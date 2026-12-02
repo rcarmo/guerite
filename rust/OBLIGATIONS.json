@@ -1,0 +1,1585 @@
+{
+  "schema": "rust-anything/obligations@1",
+  "language": "python",
+  "shape": "cli",
+  "families": [
+    {
+      "family": "export",
+      "completeness": "complete",
+      "count": 149,
+      "reason": null,
+      "detectors": [
+        "tree-sitter-exports"
+      ]
+    },
+    {
+      "family": "command",
+      "completeness": "unknown",
+      "count": 0,
+      "reason": "2 sites could not be enumerated (first at guerite/__main__.py:9)",
+      "detectors": [
+        "tree-sitter-surface"
+      ]
+    },
+    {
+      "family": "flag",
+      "completeness": "unknown",
+      "count": 0,
+      "reason": "2 sites could not be enumerated (first at guerite/__main__.py:9)",
+      "detectors": [
+        "tree-sitter-surface"
+      ]
+    },
+    {
+      "family": "route",
+      "completeness": "partial",
+      "count": 2,
+      "reason": "2 sites could not be enumerated (first at guerite/__main__.py:9)",
+      "detectors": [
+        "tree-sitter-surface",
+        "aiohttp"
+      ]
+    },
+    {
+      "family": "env",
+      "completeness": "partial",
+      "count": 23,
+      "reason": "8 sites could not be enumerated (first at guerite/__main__.py:9)",
+      "detectors": [
+        "tree-sitter-surface",
+        "os"
+      ]
+    },
+    {
+      "family": "error-path",
+      "completeness": "partial",
+      "count": 7,
+      "reason": "explicit failure statements of every inventoried file (throw/raise, exit calls, rejected promises); errors raised by called code, error callbacks and HTTP error responses are not followed",
+      "detectors": [
+        "tree-sitter-raise"
+      ]
+    }
+  ],
+  "obligations": [
+    {
+      "id": "export:guerite/__main__.py#LOG",
+      "family": "export",
+      "name": "LOG",
+      "site": "guerite/__main__.py:32",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/__main__.py#build_client",
+      "family": "export",
+      "name": "build_client",
+      "site": "guerite/__main__.py:63",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/__main__.py#build_client_with_retry",
+      "family": "export",
+      "name": "build_client_with_retry",
+      "site": "guerite/__main__.py:70",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/__main__.py#is_monitored_event",
+      "family": "export",
+      "name": "is_monitored_event",
+      "site": "guerite/__main__.py:89",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/__main__.py#main",
+      "family": "export",
+      "name": "main",
+      "site": "guerite/__main__.py:189",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/__main__.py#start_event_listener",
+      "family": "export",
+      "name": "start_event_listener",
+      "site": "guerite/__main__.py:114",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/config.py#ALL_NOTIFICATION_EVENTS",
+      "family": "export",
+      "name": "ALL_NOTIFICATION_EVENTS",
+      "site": "guerite/config.py:56",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ACTION_COOLDOWN_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_ACTION_COOLDOWN_SECONDS",
+      "site": "guerite/config.py:23",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DEPENDS_LABEL",
+      "family": "export",
+      "name": "DEFAULT_DEPENDS_LABEL",
+      "site": "guerite/config.py:22",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_CONNECT_BACKOFF_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_DOCKER_CONNECT_BACKOFF_SECONDS",
+      "site": "guerite/config.py:26",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_CONNECT_RETRIES",
+      "family": "export",
+      "name": "DEFAULT_DOCKER_CONNECT_RETRIES",
+      "site": "guerite/config.py:25",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_HOST",
+      "family": "export",
+      "name": "DEFAULT_DOCKER_HOST",
+      "site": "guerite/config.py:12",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_EXCLUDE_CONTAINERS",
+      "family": "export",
+      "name": "DEFAULT_EXCLUDE_CONTAINERS",
+      "site": "guerite/config.py:37",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_BACKOFF_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_HEALTH_BACKOFF_SECONDS",
+      "site": "guerite/config.py:9",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:10",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_LABEL",
+      "family": "export",
+      "name": "DEFAULT_HEALTH_LABEL",
+      "site": "guerite/config.py:8",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HOOK_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_HOOK_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:41",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_ENABLED",
+      "family": "export",
+      "name": "DEFAULT_HTTP_API_ENABLED",
+      "site": "guerite/config.py:48",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_HOST",
+      "family": "export",
+      "name": "DEFAULT_HTTP_API_HOST",
+      "site": "guerite/config.py:49",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_METRICS",
+      "family": "export",
+      "name": "DEFAULT_HTTP_API_METRICS",
+      "site": "guerite/config.py:52",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_PORT",
+      "family": "export",
+      "name": "DEFAULT_HTTP_API_PORT",
+      "site": "guerite/config.py:50",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_TOKEN",
+      "family": "export",
+      "name": "DEFAULT_HTTP_API_TOKEN",
+      "site": "guerite/config.py:51",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_INCLUDE_CONTAINERS",
+      "family": "export",
+      "name": "DEFAULT_INCLUDE_CONTAINERS",
+      "site": "guerite/config.py:36",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_LIFECYCLE_HOOKS_ENABLED",
+      "family": "export",
+      "name": "DEFAULT_LIFECYCLE_HOOKS_ENABLED",
+      "site": "guerite/config.py:40",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_LOG_LEVEL",
+      "family": "export",
+      "name": "DEFAULT_LOG_LEVEL",
+      "site": "guerite/config.py:14",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_MONITOR_ONLY",
+      "family": "export",
+      "name": "DEFAULT_MONITOR_ONLY",
+      "site": "guerite/config.py:28",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_MONITOR_ONLY_LABEL",
+      "family": "export",
+      "name": "DEFAULT_MONITOR_ONLY_LABEL",
+      "site": "guerite/config.py:31",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NOTIFICATIONS",
+      "family": "export",
+      "name": "DEFAULT_NOTIFICATIONS",
+      "site": "guerite/config.py:11",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NOTIFICATION_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_NOTIFICATION_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:27",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_PULL",
+      "family": "export",
+      "name": "DEFAULT_NO_PULL",
+      "site": "guerite/config.py:29",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_PULL_LABEL",
+      "family": "export",
+      "name": "DEFAULT_NO_PULL_LABEL",
+      "site": "guerite/config.py:32",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_RESTART",
+      "family": "export",
+      "name": "DEFAULT_NO_RESTART",
+      "site": "guerite/config.py:30",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_RESTART_LABEL",
+      "family": "export",
+      "name": "DEFAULT_NO_RESTART_LABEL",
+      "site": "guerite/config.py:33",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_CHECK_LABEL",
+      "family": "export",
+      "name": "DEFAULT_POST_CHECK_LABEL",
+      "site": "guerite/config.py:45",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_UPDATE_LABEL",
+      "family": "export",
+      "name": "DEFAULT_POST_UPDATE_LABEL",
+      "site": "guerite/config.py:44",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_UPDATE_TIMEOUT_LABEL",
+      "family": "export",
+      "name": "DEFAULT_POST_UPDATE_TIMEOUT_LABEL",
+      "site": "guerite/config.py:47",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_CHECK_LABEL",
+      "family": "export",
+      "name": "DEFAULT_PRE_CHECK_LABEL",
+      "site": "guerite/config.py:42",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_UPDATE_LABEL",
+      "family": "export",
+      "name": "DEFAULT_PRE_UPDATE_LABEL",
+      "site": "guerite/config.py:43",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_UPDATE_TIMEOUT_LABEL",
+      "family": "export",
+      "name": "DEFAULT_PRE_UPDATE_TIMEOUT_LABEL",
+      "site": "guerite/config.py:46",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRUNE_CRON",
+      "family": "export",
+      "name": "DEFAULT_PRUNE_CRON",
+      "site": "guerite/config.py:17",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRUNE_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_PRUNE_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:18",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PUSHOVER_API",
+      "family": "export",
+      "name": "DEFAULT_PUSHOVER_API",
+      "site": "guerite/config.py:13",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RECREATE_LABEL",
+      "family": "export",
+      "name": "DEFAULT_RECREATE_LABEL",
+      "site": "guerite/config.py:7",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RESTART_LABEL",
+      "family": "export",
+      "name": "DEFAULT_RESTART_LABEL",
+      "site": "guerite/config.py:6",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RESTART_RETRY_LIMIT",
+      "family": "export",
+      "name": "DEFAULT_RESTART_RETRY_LIMIT",
+      "site": "guerite/config.py:21",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ROLLBACK_GRACE_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_ROLLBACK_GRACE_SECONDS",
+      "site": "guerite/config.py:20",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ROLLING_RESTART",
+      "family": "export",
+      "name": "DEFAULT_ROLLING_RESTART",
+      "site": "guerite/config.py:38",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RUN_ONCE",
+      "family": "export",
+      "name": "DEFAULT_RUN_ONCE",
+      "site": "guerite/config.py:53",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_SCOPE",
+      "family": "export",
+      "name": "DEFAULT_SCOPE",
+      "site": "guerite/config.py:35",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_SCOPE_LABEL",
+      "family": "export",
+      "name": "DEFAULT_SCOPE_LABEL",
+      "site": "guerite/config.py:34",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_STATE_FILE",
+      "family": "export",
+      "name": "DEFAULT_STATE_FILE",
+      "site": "guerite/config.py:16",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_STOP_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_STOP_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:39",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_TZ",
+      "family": "export",
+      "name": "DEFAULT_TZ",
+      "site": "guerite/config.py:15",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_UPDATE_LABEL",
+      "family": "export",
+      "name": "DEFAULT_UPDATE_LABEL",
+      "site": "guerite/config.py:5",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_UPGRADE_STALL_TIMEOUT_SECONDS",
+      "family": "export",
+      "name": "DEFAULT_UPGRADE_STALL_TIMEOUT_SECONDS",
+      "site": "guerite/config.py:24",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_WEBHOOK_URL",
+      "family": "export",
+      "name": "DEFAULT_WEBHOOK_URL",
+      "site": "guerite/config.py:19",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/config.py#Settings",
+      "family": "export",
+      "name": "Settings",
+      "site": "guerite/config.py:69",
+      "unit": "guerite/",
+      "detail": "class"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.action_cooldown_seconds",
+      "family": "export",
+      "name": "Settings.action_cooldown_seconds",
+      "site": "guerite/config.py:91",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.depends_label",
+      "family": "export",
+      "name": "Settings.depends_label",
+      "site": "guerite/config.py:90",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_connect_backoff_seconds",
+      "family": "export",
+      "name": "Settings.docker_connect_backoff_seconds",
+      "site": "guerite/config.py:94",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_connect_retries",
+      "family": "export",
+      "name": "Settings.docker_connect_retries",
+      "site": "guerite/config.py:93",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_host",
+      "family": "export",
+      "name": "Settings.docker_host",
+      "site": "guerite/config.py:70",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.dry_run",
+      "family": "export",
+      "name": "Settings.dry_run",
+      "site": "guerite/config.py:84",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.exclude_containers",
+      "family": "export",
+      "name": "Settings.exclude_containers",
+      "site": "guerite/config.py:104",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_backoff_seconds",
+      "family": "export",
+      "name": "Settings.health_backoff_seconds",
+      "site": "guerite/config.py:75",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_check_timeout_seconds",
+      "family": "export",
+      "name": "Settings.health_check_timeout_seconds",
+      "site": "guerite/config.py:76",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_label",
+      "family": "export",
+      "name": "Settings.health_label",
+      "site": "guerite/config.py:74",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.hook_timeout_seconds",
+      "family": "export",
+      "name": "Settings.hook_timeout_seconds",
+      "site": "guerite/config.py:108",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_enabled",
+      "family": "export",
+      "name": "Settings.http_api_enabled",
+      "site": "guerite/config.py:115",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_host",
+      "family": "export",
+      "name": "Settings.http_api_host",
+      "site": "guerite/config.py:116",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_metrics",
+      "family": "export",
+      "name": "Settings.http_api_metrics",
+      "site": "guerite/config.py:119",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_port",
+      "family": "export",
+      "name": "Settings.http_api_port",
+      "site": "guerite/config.py:117",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_token",
+      "family": "export",
+      "name": "Settings.http_api_token",
+      "site": "guerite/config.py:118",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.include_containers",
+      "family": "export",
+      "name": "Settings.include_containers",
+      "site": "guerite/config.py:103",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.lifecycle_hooks_enabled",
+      "family": "export",
+      "name": "Settings.lifecycle_hooks_enabled",
+      "site": "guerite/config.py:107",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.log_level",
+      "family": "export",
+      "name": "Settings.log_level",
+      "site": "guerite/config.py:85",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.monitor_only",
+      "family": "export",
+      "name": "Settings.monitor_only",
+      "site": "guerite/config.py:95",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.monitor_only_label",
+      "family": "export",
+      "name": "Settings.monitor_only_label",
+      "site": "guerite/config.py:98",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_pull",
+      "family": "export",
+      "name": "Settings.no_pull",
+      "site": "guerite/config.py:96",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_pull_label",
+      "family": "export",
+      "name": "Settings.no_pull_label",
+      "site": "guerite/config.py:99",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_restart",
+      "family": "export",
+      "name": "Settings.no_restart",
+      "site": "guerite/config.py:97",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_restart_label",
+      "family": "export",
+      "name": "Settings.no_restart_label",
+      "site": "guerite/config.py:100",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.notifications",
+      "family": "export",
+      "name": "Settings.notifications",
+      "site": "guerite/config.py:78",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_check_label",
+      "family": "export",
+      "name": "Settings.post_check_label",
+      "site": "guerite/config.py:112",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_update_label",
+      "family": "export",
+      "name": "Settings.post_update_label",
+      "site": "guerite/config.py:111",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_update_timeout_label",
+      "family": "export",
+      "name": "Settings.post_update_timeout_label",
+      "site": "guerite/config.py:114",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_check_label",
+      "family": "export",
+      "name": "Settings.pre_check_label",
+      "site": "guerite/config.py:109",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_update_label",
+      "family": "export",
+      "name": "Settings.pre_update_label",
+      "site": "guerite/config.py:110",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_update_timeout_label",
+      "family": "export",
+      "name": "Settings.pre_update_timeout_label",
+      "site": "guerite/config.py:113",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.prune_cron",
+      "family": "export",
+      "name": "Settings.prune_cron",
+      "site": "guerite/config.py:87",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.prune_timeout_seconds",
+      "family": "export",
+      "name": "Settings.prune_timeout_seconds",
+      "site": "guerite/config.py:77",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_api",
+      "family": "export",
+      "name": "Settings.pushover_api",
+      "site": "guerite/config.py:82",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_token",
+      "family": "export",
+      "name": "Settings.pushover_token",
+      "site": "guerite/config.py:80",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_user",
+      "family": "export",
+      "name": "Settings.pushover_user",
+      "site": "guerite/config.py:81",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.recreate_label",
+      "family": "export",
+      "name": "Settings.recreate_label",
+      "site": "guerite/config.py:73",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.restart_label",
+      "family": "export",
+      "name": "Settings.restart_label",
+      "site": "guerite/config.py:72",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.restart_retry_limit",
+      "family": "export",
+      "name": "Settings.restart_retry_limit",
+      "site": "guerite/config.py:89",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.rollback_grace_seconds",
+      "family": "export",
+      "name": "Settings.rollback_grace_seconds",
+      "site": "guerite/config.py:88",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.rolling_restart",
+      "family": "export",
+      "name": "Settings.rolling_restart",
+      "site": "guerite/config.py:105",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.run_once",
+      "family": "export",
+      "name": "Settings.run_once",
+      "site": "guerite/config.py:120",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.scope",
+      "family": "export",
+      "name": "Settings.scope",
+      "site": "guerite/config.py:102",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.scope_label",
+      "family": "export",
+      "name": "Settings.scope_label",
+      "site": "guerite/config.py:101",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.state_file",
+      "family": "export",
+      "name": "Settings.state_file",
+      "site": "guerite/config.py:86",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.stop_timeout_seconds",
+      "family": "export",
+      "name": "Settings.stop_timeout_seconds",
+      "site": "guerite/config.py:106",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.timezone",
+      "family": "export",
+      "name": "Settings.timezone",
+      "site": "guerite/config.py:79",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.update_label",
+      "family": "export",
+      "name": "Settings.update_label",
+      "site": "guerite/config.py:71",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.upgrade_stall_timeout_seconds",
+      "family": "export",
+      "name": "Settings.upgrade_stall_timeout_seconds",
+      "site": "guerite/config.py:92",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.webhook_url",
+      "family": "export",
+      "name": "Settings.webhook_url",
+      "site": "guerite/config.py:83",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/config.py#load_settings",
+      "family": "export",
+      "name": "load_settings",
+      "site": "guerite/config.py:123",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState",
+      "family": "export",
+      "name": "ContainerRecreateState",
+      "site": "guerite/monitor.py:184",
+      "unit": "guerite/",
+      "detail": "class"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.new_id",
+      "family": "export",
+      "name": "ContainerRecreateState.new_id",
+      "site": "guerite/monitor.py:188",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.new_renamed_to_production",
+      "family": "export",
+      "name": "ContainerRecreateState.new_renamed_to_production",
+      "site": "guerite/monitor.py:190",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.old_renamed",
+      "family": "export",
+      "name": "ContainerRecreateState.old_renamed",
+      "site": "guerite/monitor.py:187",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.old_stopped",
+      "family": "export",
+      "name": "ContainerRecreateState.old_stopped",
+      "site": "guerite/monitor.py:189",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.original_name",
+      "family": "export",
+      "name": "ContainerRecreateState.original_name",
+      "site": "guerite/monitor.py:191",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.temp_new_name",
+      "family": "export",
+      "name": "ContainerRecreateState.temp_new_name",
+      "site": "guerite/monitor.py:193",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.temp_old_name",
+      "family": "export",
+      "name": "ContainerRecreateState.temp_old_name",
+      "site": "guerite/monitor.py:192",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#HttpServer.start",
+      "family": "export",
+      "name": "HttpServer.start",
+      "site": "guerite/monitor.py:107",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#HttpServer.stop",
+      "family": "export",
+      "name": "HttpServer.stop",
+      "site": "guerite/monitor.py:149",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#LOG",
+      "family": "export",
+      "name": "LOG",
+      "site": "guerite/monitor.py:40",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/monitor.py#ReadTimeoutError",
+      "family": "export",
+      "name": "ReadTimeoutError",
+      "site": "guerite/monitor.py:33",
+      "unit": "guerite/",
+      "detail": "conditional value"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState",
+      "family": "export",
+      "name": "UpgradeState",
+      "site": "guerite/monitor.py:197",
+      "unit": "guerite/",
+      "detail": "class"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.base_name",
+      "family": "export",
+      "name": "UpgradeState.base_name",
+      "site": "guerite/monitor.py:204",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.original_image_id",
+      "family": "export",
+      "name": "UpgradeState.original_image_id",
+      "site": "guerite/monitor.py:200",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.started_at",
+      "family": "export",
+      "name": "UpgradeState.started_at",
+      "site": "guerite/monitor.py:202",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.status",
+      "family": "export",
+      "name": "UpgradeState.status",
+      "site": "guerite/monitor.py:203",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.target_image_id",
+      "family": "export",
+      "name": "UpgradeState.target_image_id",
+      "site": "guerite/monitor.py:201",
+      "unit": "guerite/",
+      "detail": "class attribute"
+    },
+    {
+      "id": "export:guerite/monitor.py#current_image_id",
+      "family": "export",
+      "name": "current_image_id",
+      "site": "guerite/monitor.py:430",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#get_image_reference",
+      "family": "export",
+      "name": "get_image_reference",
+      "site": "guerite/monitor.py:438",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#metrics_snapshot",
+      "family": "export",
+      "name": "metrics_snapshot",
+      "site": "guerite/monitor.py:1057",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#needs_update",
+      "family": "export",
+      "name": "needs_update",
+      "site": "guerite/monitor.py:422",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#next_prune_time",
+      "family": "export",
+      "name": "next_prune_time",
+      "site": "guerite/monitor.py:845",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#next_wakeup",
+      "family": "export",
+      "name": "next_wakeup",
+      "site": "guerite/monitor.py:2771",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#prune_images",
+      "family": "export",
+      "name": "prune_images",
+      "site": "guerite/monitor.py:2176",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#pull_image",
+      "family": "export",
+      "name": "pull_image",
+      "site": "guerite/monitor.py:398",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#remove_old_image",
+      "family": "export",
+      "name": "remove_old_image",
+      "site": "guerite/monitor.py:2154",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#restart_container",
+      "family": "export",
+      "name": "restart_container",
+      "site": "guerite/monitor.py:1885",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#run_once",
+      "family": "export",
+      "name": "run_once",
+      "site": "guerite/monitor.py:2312",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#schedule_summary",
+      "family": "export",
+      "name": "schedule_summary",
+      "site": "guerite/monitor.py:2847",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/monitor.py#select_monitored_containers",
+      "family": "export",
+      "name": "select_monitored_containers",
+      "site": "guerite/monitor.py:358",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/notifier.py#LOG",
+      "family": "export",
+      "name": "LOG",
+      "site": "guerite/notifier.py:9",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/notifier.py#notify_pushover",
+      "family": "export",
+      "name": "notify_pushover",
+      "site": "guerite/notifier.py:14",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/notifier.py#notify_webhook",
+      "family": "export",
+      "name": "notify_webhook",
+      "site": "guerite/notifier.py:48",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/utils.py#LOG",
+      "family": "export",
+      "name": "LOG",
+      "site": "guerite/utils.py:8",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/utils.py#LOG_DATE_FORMAT",
+      "family": "export",
+      "name": "LOG_DATE_FORMAT",
+      "site": "guerite/utils.py:7",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/utils.py#LOG_FORMAT",
+      "family": "export",
+      "name": "LOG_FORMAT",
+      "site": "guerite/utils.py:6",
+      "unit": "guerite/",
+      "detail": "value"
+    },
+    {
+      "id": "export:guerite/utils.py#configure_logging",
+      "family": "export",
+      "name": "configure_logging",
+      "site": "guerite/utils.py:11",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/utils.py#now_tz",
+      "family": "export",
+      "name": "now_tz",
+      "site": "guerite/utils.py:23",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "export:guerite/utils.py#now_utc",
+      "family": "export",
+      "name": "now_utc",
+      "site": "guerite/utils.py:19",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "route:guerite/monitor.py#GET /v1/metrics",
+      "family": "route",
+      "name": "GET /v1/metrics",
+      "site": "guerite/monitor.py:118",
+      "unit": "guerite/",
+      "detail": "handler self._handle_metrics"
+    },
+    {
+      "id": "route:guerite/monitor.py#POST /v1/update",
+      "family": "route",
+      "name": "POST /v1/update",
+      "site": "guerite/monitor.py:117",
+      "unit": "guerite/",
+      "detail": "handler self._handle_update"
+    },
+    {
+      "id": "env:DOCKER_HOST",
+      "family": "env",
+      "name": "DOCKER_HOST",
+      "site": "guerite/config.py:125",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_DOCKER_HOST"
+    },
+    {
+      "id": "env:GUERITE_DEPENDS_LABEL",
+      "family": "env",
+      "name": "GUERITE_DEPENDS_LABEL",
+      "site": "guerite/config.py:160",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_DEPENDS_LABEL"
+    },
+    {
+      "id": "env:GUERITE_HEALTH_CHECK_LABEL",
+      "family": "env",
+      "name": "GUERITE_HEALTH_CHECK_LABEL",
+      "site": "guerite/config.py:129",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_HEALTH_LABEL"
+    },
+    {
+      "id": "env:GUERITE_HTTP_API_HOST",
+      "family": "env",
+      "name": "GUERITE_HTTP_API_HOST",
+      "site": "guerite/config.py:211",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_HTTP_API_HOST"
+    },
+    {
+      "id": "env:GUERITE_LOG_LEVEL",
+      "family": "env",
+      "name": "GUERITE_LOG_LEVEL",
+      "site": "guerite/config.py:149",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_LOG_LEVEL"
+    },
+    {
+      "id": "env:GUERITE_MONITOR_ONLY_LABEL",
+      "family": "env",
+      "name": "GUERITE_MONITOR_ONLY_LABEL",
+      "site": "guerite/config.py:179",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_MONITOR_ONLY_LABEL"
+    },
+    {
+      "id": "env:GUERITE_NO_PULL_LABEL",
+      "family": "env",
+      "name": "GUERITE_NO_PULL_LABEL",
+      "site": "guerite/config.py:180",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_NO_PULL_LABEL"
+    },
+    {
+      "id": "env:GUERITE_NO_RESTART_LABEL",
+      "family": "env",
+      "name": "GUERITE_NO_RESTART_LABEL",
+      "site": "guerite/config.py:181",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_NO_RESTART_LABEL"
+    },
+    {
+      "id": "env:GUERITE_POST_CHECK_LABEL",
+      "family": "env",
+      "name": "GUERITE_POST_CHECK_LABEL",
+      "site": "guerite/config.py:203",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_POST_CHECK_LABEL"
+    },
+    {
+      "id": "env:GUERITE_POST_UPDATE_LABEL",
+      "family": "env",
+      "name": "GUERITE_POST_UPDATE_LABEL",
+      "site": "guerite/config.py:202",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_POST_UPDATE_LABEL"
+    },
+    {
+      "id": "env:GUERITE_POST_UPDATE_TIMEOUT_LABEL",
+      "family": "env",
+      "name": "GUERITE_POST_UPDATE_TIMEOUT_LABEL",
+      "site": "guerite/config.py:207",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_POST_UPDATE_TIMEOUT_LABEL"
+    },
+    {
+      "id": "env:GUERITE_PRE_CHECK_LABEL",
+      "family": "env",
+      "name": "GUERITE_PRE_CHECK_LABEL",
+      "site": "guerite/config.py:200",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_PRE_CHECK_LABEL"
+    },
+    {
+      "id": "env:GUERITE_PRE_UPDATE_LABEL",
+      "family": "env",
+      "name": "GUERITE_PRE_UPDATE_LABEL",
+      "site": "guerite/config.py:201",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_PRE_UPDATE_LABEL"
+    },
+    {
+      "id": "env:GUERITE_PRE_UPDATE_TIMEOUT_LABEL",
+      "family": "env",
+      "name": "GUERITE_PRE_UPDATE_TIMEOUT_LABEL",
+      "site": "guerite/config.py:204",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_PRE_UPDATE_TIMEOUT_LABEL"
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_API",
+      "family": "env",
+      "name": "GUERITE_PUSHOVER_API",
+      "site": "guerite/config.py:146",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_PUSHOVER_API"
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_TOKEN",
+      "family": "env",
+      "name": "GUERITE_PUSHOVER_TOKEN",
+      "site": "guerite/config.py:144",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_USER",
+      "family": "env",
+      "name": "GUERITE_PUSHOVER_USER",
+      "site": "guerite/config.py:145",
+      "unit": "guerite/",
+      "detail": null
+    },
+    {
+      "id": "env:GUERITE_RECREATE_LABEL",
+      "family": "env",
+      "name": "GUERITE_RECREATE_LABEL",
+      "site": "guerite/config.py:128",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_RECREATE_LABEL"
+    },
+    {
+      "id": "env:GUERITE_RESTART_LABEL",
+      "family": "env",
+      "name": "GUERITE_RESTART_LABEL",
+      "site": "guerite/config.py:127",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_RESTART_LABEL"
+    },
+    {
+      "id": "env:GUERITE_SCOPE_LABEL",
+      "family": "env",
+      "name": "GUERITE_SCOPE_LABEL",
+      "site": "guerite/config.py:182",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_SCOPE_LABEL"
+    },
+    {
+      "id": "env:GUERITE_STATE_FILE",
+      "family": "env",
+      "name": "GUERITE_STATE_FILE",
+      "site": "guerite/config.py:150",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_STATE_FILE"
+    },
+    {
+      "id": "env:GUERITE_TZ",
+      "family": "env",
+      "name": "GUERITE_TZ",
+      "site": "guerite/config.py:143",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_TZ"
+    },
+    {
+      "id": "env:GUERITE_UPDATE_LABEL",
+      "family": "env",
+      "name": "GUERITE_UPDATE_LABEL",
+      "site": "guerite/config.py:126",
+      "unit": "guerite/",
+      "detail": "default DEFAULT_UPDATE_LABEL"
+    },
+    {
+      "id": "error:guerite/__main__.py#build_client:raise SystemExit(f\"Unable to connect to Docker: {error}\") fr",
+      "family": "error-path",
+      "name": "build_client",
+      "site": "guerite/__main__.py:67",
+      "unit": "guerite/",
+      "detail": "raise SystemExit(f\"Unable to connect to Docker: {error}\") from error"
+    },
+    {
+      "id": "error:guerite/__main__.py#build_client_with_retry:raise SystemExit(f\"Unable to connect to Docker after {retrie",
+      "family": "error-path",
+      "name": "build_client_with_retry",
+      "site": "guerite/__main__.py:86",
+      "unit": "guerite/",
+      "detail": "raise SystemExit(f\"Unable to connect to Docker after {retries+1} attempts: {last_error}\") from last_error"
+    },
+    {
+      "id": "error:guerite/monitor.py#_run_lifecycle_hook:raise DockerException(\"exec_create returned no Id\")",
+      "family": "error-path",
+      "name": "_run_lifecycle_hook",
+      "site": "guerite/monitor.py:997",
+      "unit": "guerite/",
+      "detail": "raise DockerException(\"exec_create returned no Id\")"
+    },
+    {
+      "id": "error:guerite/monitor.py#prune_images:raise",
+      "family": "error-path",
+      "name": "prune_images",
+      "site": "guerite/monitor.py:2285",
+      "unit": "guerite/",
+      "detail": "raise"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise DockerException( \"Failed to attach to networks with MA",
+      "family": "error-path",
+      "name": "restart_container",
+      "site": "guerite/monitor.py:2015",
+      "unit": "guerite/",
+      "detail": "raise DockerException( \"Failed to attach to networks with MAC addresses\" )"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise DockerException(\"create_container returned no Id\")",
+      "family": "error-path",
+      "name": "restart_container",
+      "site": "guerite/monitor.py:1972",
+      "unit": "guerite/",
+      "detail": "raise DockerException(\"create_container returned no Id\")"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise RuntimeError( f\"new container unhealthy after recreate",
+      "family": "error-path",
+      "name": "restart_container",
+      "site": "guerite/monitor.py:2039",
+      "unit": "guerite/",
+      "detail": "raise RuntimeError( f\"new container unhealthy after recreate (status={status})\" )"
+    }
+  ],
+  "unresolved": [
+    {
+      "family": "command",
+      "site": "guerite/__main__.py:9",
+      "reason": "package docker is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)"
+    },
+    {
+      "family": "command",
+      "site": "guerite/monitor.py:22",
+      "reason": "package croniter is not one rust-anything knows: it may declare commands, flags or routes, or read the environment"
+    },
+    {
+      "family": "flag",
+      "site": "guerite/__main__.py:9",
+      "reason": "package docker is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)"
+    },
+    {
+      "family": "flag",
+      "site": "guerite/monitor.py:22",
+      "reason": "package croniter is not one rust-anything knows: it may declare commands, flags or routes, or read the environment"
+    },
+    {
+      "family": "route",
+      "site": "guerite/__main__.py:9",
+      "reason": "package docker is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)"
+    },
+    {
+      "family": "route",
+      "site": "guerite/monitor.py:22",
+      "reason": "package croniter is not one rust-anything knows: it may declare commands, flags or routes, or read the environment"
+    },
+    {
+      "family": "env",
+      "site": "guerite/__main__.py:9",
+      "reason": "package docker is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:222",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:230",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:240",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:251",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:262",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/config.py:273",
+      "reason": "environment variable name is not a string literal"
+    },
+    {
+      "family": "env",
+      "site": "guerite/monitor.py:22",
+      "reason": "package croniter is not one rust-anything knows: it may declare commands, flags or routes, or read the environment"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+[request]
+method = "POST"
+path = "/v1/e%CC%81"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "text/plain; charset=utf-8"

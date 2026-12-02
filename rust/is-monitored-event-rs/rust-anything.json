@@ -1,0 +1,61 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "guerite/__main__.py",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "is-monitored-event-rs",
+  "exports": [
+    {
+      "name": "is_monitored_event",
+      "file": "guerite/__main__.py",
+      "line": 89,
+      "params": [
+        {
+          "name": "event",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "settings",
+          "ts_type": "Settings",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "boolean",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "build_client",
+      "file": "guerite/__main__.py",
+      "line": 63,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "build_client_with_retry",
+      "file": "guerite/__main__.py",
+      "line": 70,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "start_event_listener",
+      "file": "guerite/__main__.py",
+      "line": 114,
+      "reason": "not hot in the profiled run; `go` ports one function"
+    },
+    {
+      "name": "main",
+      "file": "guerite/__main__.py",
+      "line": 189,
+      "reason": "a command-line entry point: it stays in Python, and `app front-door` takes the command line over when the whole app moves"
+    }
+  ]
+}

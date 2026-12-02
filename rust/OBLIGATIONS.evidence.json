@@ -1,0 +1,1697 @@
+{
+  "schema": "rust-anything/evidence@1",
+  "sources": {
+    "cli_cases": 0,
+    "http_cases": 46,
+    "units": [
+      {
+        "folder": "rust/is-monitored-event-rs",
+        "unit": "guerite/__main__.py",
+        "cases": 213
+      }
+    ]
+  },
+  "families": [
+    {
+      "family": "export",
+      "total": 149,
+      "matched": 1,
+      "declared": 0,
+      "uncovered": 148
+    },
+    {
+      "family": "command",
+      "total": 0,
+      "matched": 0,
+      "declared": 0,
+      "uncovered": 0
+    },
+    {
+      "family": "flag",
+      "total": 0,
+      "matched": 0,
+      "declared": 0,
+      "uncovered": 0
+    },
+    {
+      "family": "route",
+      "total": 2,
+      "matched": 2,
+      "declared": 0,
+      "uncovered": 0
+    },
+    {
+      "family": "env",
+      "total": 23,
+      "matched": 0,
+      "declared": 0,
+      "uncovered": 23
+    },
+    {
+      "family": "error-path",
+      "total": 7,
+      "matched": 0,
+      "declared": 0,
+      "uncovered": 7
+    }
+  ],
+  "entries": [
+    {
+      "id": "export:guerite/__main__.py#LOG",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/__main__.py#build_client",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "kept in the original, not bridged: not hot in the profiled run; `go` ports one function",
+      "candidate": "{\"fn\":\"build_client\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/__main__.py#build_client_with_retry",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "kept in the original, not bridged: not hot in the profiled run; `go` ports one function",
+      "candidate": "{\"fn\":\"build_client_with_retry\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/__main__.py#is_monitored_event",
+      "family": "export",
+      "state": "matched",
+      "rule": "unit-fn",
+      "cases": [
+        "unit:rust/is-monitored-event-rs:1",
+        "unit:rust/is-monitored-event-rs:10",
+        "unit:rust/is-monitored-event-rs:100",
+        "unit:rust/is-monitored-event-rs:101",
+        "unit:rust/is-monitored-event-rs:102"
+      ],
+      "case_count": 213
+    },
+    {
+      "id": "export:guerite/__main__.py#main",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "kept in the original, not bridged: a command-line entry point: it stays in Python, and `app front-door` takes the command line over when the whole app moves",
+      "candidate": "{\"fn\":\"main\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/__main__.py#start_event_listener",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "kept in the original, not bridged: not hot in the profiled run; `go` ports one function",
+      "candidate": "{\"fn\":\"start_event_listener\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#ALL_NOTIFICATION_EVENTS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ALL_NOTIFICATION_EVENTS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ACTION_COOLDOWN_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_ACTION_COOLDOWN_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DEPENDS_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_DEPENDS_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_CONNECT_BACKOFF_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_DOCKER_CONNECT_BACKOFF_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_CONNECT_RETRIES",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_DOCKER_CONNECT_RETRIES\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_DOCKER_HOST",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_DOCKER_HOST\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_EXCLUDE_CONTAINERS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_EXCLUDE_CONTAINERS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_BACKOFF_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HEALTH_BACKOFF_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HEALTH_CHECK_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HEALTH_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HEALTH_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HOOK_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HOOK_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_ENABLED",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HTTP_API_ENABLED\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_HOST",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HTTP_API_HOST\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_METRICS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HTTP_API_METRICS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_PORT",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HTTP_API_PORT\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_HTTP_API_TOKEN",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_HTTP_API_TOKEN\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_INCLUDE_CONTAINERS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_INCLUDE_CONTAINERS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_LIFECYCLE_HOOKS_ENABLED",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_LIFECYCLE_HOOKS_ENABLED\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_LOG_LEVEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_LOG_LEVEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_MONITOR_ONLY",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_MONITOR_ONLY\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_MONITOR_ONLY_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_MONITOR_ONLY_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NOTIFICATIONS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NOTIFICATIONS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NOTIFICATION_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NOTIFICATION_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_PULL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NO_PULL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_PULL_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NO_PULL_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_RESTART",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NO_RESTART\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_NO_RESTART_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_NO_RESTART_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_CHECK_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_POST_CHECK_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_UPDATE_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_POST_UPDATE_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_POST_UPDATE_TIMEOUT_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_POST_UPDATE_TIMEOUT_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_CHECK_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PRE_CHECK_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_UPDATE_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PRE_UPDATE_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRE_UPDATE_TIMEOUT_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PRE_UPDATE_TIMEOUT_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRUNE_CRON",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PRUNE_CRON\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PRUNE_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PRUNE_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_PUSHOVER_API",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_PUSHOVER_API\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RECREATE_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_RECREATE_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RESTART_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_RESTART_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RESTART_RETRY_LIMIT",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_RESTART_RETRY_LIMIT\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ROLLBACK_GRACE_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_ROLLBACK_GRACE_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_ROLLING_RESTART",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_ROLLING_RESTART\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_RUN_ONCE",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_RUN_ONCE\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_SCOPE",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_SCOPE\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_SCOPE_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_SCOPE_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_STATE_FILE",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_STATE_FILE\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_STOP_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_STOP_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_TZ",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_TZ\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_UPDATE_LABEL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_UPDATE_LABEL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_UPGRADE_STALL_TIMEOUT_SECONDS",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_UPGRADE_STALL_TIMEOUT_SECONDS\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#DEFAULT_WEBHOOK_URL",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"DEFAULT_WEBHOOK_URL\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.action_cooldown_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.action_cooldown_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.depends_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.depends_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_connect_backoff_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.docker_connect_backoff_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_connect_retries",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.docker_connect_retries\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.docker_host",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.docker_host\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.dry_run",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.dry_run\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.exclude_containers",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.exclude_containers\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_backoff_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.health_backoff_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_check_timeout_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.health_check_timeout_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.health_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.health_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.hook_timeout_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.hook_timeout_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_enabled",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.http_api_enabled\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_host",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.http_api_host\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_metrics",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.http_api_metrics\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_port",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.http_api_port\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.http_api_token",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.http_api_token\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.include_containers",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.include_containers\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.lifecycle_hooks_enabled",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.lifecycle_hooks_enabled\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.log_level",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.log_level\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.monitor_only",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.monitor_only\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.monitor_only_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.monitor_only_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_pull",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.no_pull\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_pull_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.no_pull_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_restart",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.no_restart\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.no_restart_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.no_restart_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.notifications",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.notifications\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_check_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.post_check_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_update_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.post_update_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.post_update_timeout_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.post_update_timeout_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_check_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pre_check_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_update_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pre_update_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pre_update_timeout_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pre_update_timeout_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.prune_cron",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.prune_cron\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.prune_timeout_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.prune_timeout_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_api",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pushover_api\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_token",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pushover_token\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.pushover_user",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.pushover_user\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.recreate_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.recreate_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.restart_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.restart_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.restart_retry_limit",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.restart_retry_limit\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.rollback_grace_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.rollback_grace_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.rolling_restart",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.rolling_restart\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.run_once",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.run_once\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.scope",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.scope\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.scope_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.scope_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.state_file",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.state_file\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.stop_timeout_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.stop_timeout_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.timezone",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.timezone\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.update_label",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.update_label\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.upgrade_stall_timeout_seconds",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.upgrade_stall_timeout_seconds\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#Settings.webhook_url",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"Settings.webhook_url\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/config.py#load_settings",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"load_settings\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.new_id",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.new_id\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.new_renamed_to_production",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.new_renamed_to_production\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.old_renamed",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.old_renamed\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.old_stopped",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.old_stopped\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.original_name",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.original_name\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.temp_new_name",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.temp_new_name\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ContainerRecreateState.temp_old_name",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ContainerRecreateState.temp_old_name\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#HttpServer.start",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"HttpServer.start\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#HttpServer.stop",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"HttpServer.stop\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#LOG",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#ReadTimeoutError",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"ReadTimeoutError\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.base_name",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState.base_name\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.original_image_id",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState.original_image_id\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.started_at",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState.started_at\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.status",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState.status\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#UpgradeState.target_image_id",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"UpgradeState.target_image_id\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#current_image_id",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"current_image_id\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#get_image_reference",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"get_image_reference\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#metrics_snapshot",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"metrics_snapshot\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#needs_update",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"needs_update\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#next_prune_time",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"next_prune_time\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#next_wakeup",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"next_wakeup\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#prune_images",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"prune_images\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#pull_image",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"pull_image\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#remove_old_image",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"remove_old_image\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#restart_container",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"restart_container\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#run_once",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"run_once\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#schedule_summary",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"schedule_summary\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/monitor.py#select_monitored_containers",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"select_monitored_containers\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/notifier.py#LOG",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/notifier.py#notify_pushover",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"notify_pushover\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/notifier.py#notify_webhook",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"notify_webhook\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#LOG",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#LOG_DATE_FORMAT",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG_DATE_FORMAT\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#LOG_FORMAT",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"LOG_FORMAT\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#configure_logging",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"configure_logging\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#now_tz",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"now_tz\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "export:guerite/utils.py#now_utc",
+      "family": "export",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "not an export of any bridged unit: bridge it, or bind a case",
+      "candidate": "{\"fn\":\"now_utc\",\"args\":[\"<arg>\"]}"
+    },
+    {
+      "id": "route:guerite/monitor.py#GET /v1/metrics",
+      "family": "route",
+      "state": "matched",
+      "rule": "http-route",
+      "cases": [
+        "http:metrics-after-trigger",
+        "http:metrics-authorized"
+      ],
+      "case_count": 2
+    },
+    {
+      "id": "route:guerite/monitor.py#POST /v1/update",
+      "family": "route",
+      "state": "matched",
+      "rule": "http-route",
+      "cases": [
+        "http:update-authorized"
+      ],
+      "case_count": 1
+    },
+    {
+      "id": "env:DOCKER_HOST",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `DOCKER_HOST`",
+      "candidate": "{\"args\":[],\"env\":{\"DOCKER_HOST\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_DEPENDS_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_DEPENDS_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_DEPENDS_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_HEALTH_CHECK_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_HEALTH_CHECK_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_HEALTH_CHECK_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_HTTP_API_HOST",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_HTTP_API_HOST`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_HTTP_API_HOST\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_LOG_LEVEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_LOG_LEVEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_LOG_LEVEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_MONITOR_ONLY_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_MONITOR_ONLY_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_MONITOR_ONLY_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_NO_PULL_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_NO_PULL_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_NO_PULL_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_NO_RESTART_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_NO_RESTART_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_NO_RESTART_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_POST_CHECK_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_POST_CHECK_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_POST_CHECK_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_POST_UPDATE_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_POST_UPDATE_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_POST_UPDATE_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_POST_UPDATE_TIMEOUT_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_POST_UPDATE_TIMEOUT_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_POST_UPDATE_TIMEOUT_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PRE_CHECK_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PRE_CHECK_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PRE_CHECK_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PRE_UPDATE_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PRE_UPDATE_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PRE_UPDATE_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PRE_UPDATE_TIMEOUT_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PRE_UPDATE_TIMEOUT_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PRE_UPDATE_TIMEOUT_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_API",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PUSHOVER_API`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PUSHOVER_API\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_TOKEN",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PUSHOVER_TOKEN`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PUSHOVER_TOKEN\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_PUSHOVER_USER",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_PUSHOVER_USER`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_PUSHOVER_USER\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_RECREATE_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_RECREATE_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_RECREATE_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_RESTART_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_RESTART_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_RESTART_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_SCOPE_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_SCOPE_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_SCOPE_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_STATE_FILE",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_STATE_FILE`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_STATE_FILE\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_TZ",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_TZ`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_TZ\":\"<value>\"}}"
+    },
+    {
+      "id": "env:GUERITE_UPDATE_LABEL",
+      "family": "env",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "no recorded CLI case sets `GUERITE_UPDATE_LABEL`",
+      "candidate": "{\"args\":[],\"env\":{\"GUERITE_UPDATE_LABEL\":\"<value>\"}}"
+    },
+    {
+      "id": "error:guerite/__main__.py#build_client:raise SystemExit(f\"Unable to connect to Docker: {error}\") fr",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "the message is a message that is not a plain string literal: bind a case",
+      "candidate": "{\"fn\":\"build_client\",\"args\":[\"<input that reaches: raise SystemExit(f\\\"Unable to connect to Docker: {error}\\\") from error>\"]}"
+    },
+    {
+      "id": "error:guerite/__main__.py#build_client_with_retry:raise SystemExit(f\"Unable to connect to Docker after {retrie",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "the message is a message that is not a plain string literal: bind a case",
+      "candidate": "{\"fn\":\"build_client_with_retry\",\"args\":[\"<input that reaches: raise SystemExit(f\\\"Unable to connect to Docker after {retries+1} attempts: {last>\"]}"
+    },
+    {
+      "id": "error:guerite/monitor.py#_run_lifecycle_hook:raise DockerException(\"exec_create returned no Id\")",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "`_run_lifecycle_hook` is not an exported function of a bridged unit: bind a case",
+      "candidate": "{\"fn\":\"_run_lifecycle_hook\",\"args\":[\"<input that reaches: raise DockerException(\\\"exec_create returned no Id\\\")>\"]}"
+    },
+    {
+      "id": "error:guerite/monitor.py#prune_images:raise",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "the message is not a throw or raise statement: bind a case",
+      "candidate": "{\"fn\":\"prune_images\",\"args\":[\"<input that reaches: raise>\"]}"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise DockerException( \"Failed to attach to networks with MA",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "`restart_container` is not an exported function of a bridged unit: bind a case",
+      "candidate": "{\"fn\":\"restart_container\",\"args\":[\"<input that reaches: raise DockerException( \\\"Failed to attach to networks with MAC addresses\\\" )>\"]}"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise DockerException(\"create_container returned no Id\")",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "`restart_container` is not an exported function of a bridged unit: bind a case",
+      "candidate": "{\"fn\":\"restart_container\",\"args\":[\"<input that reaches: raise DockerException(\\\"create_container returned no Id\\\")>\"]}"
+    },
+    {
+      "id": "error:guerite/monitor.py#restart_container:raise RuntimeError( f\"new container unhealthy after recreate",
+      "family": "error-path",
+      "state": "uncovered",
+      "cases": [],
+      "case_count": 0,
+      "note": "the message is a message that is not a plain string literal: bind a case",
+      "candidate": "{\"fn\":\"restart_container\",\"args\":[\"<input that reaches: raise RuntimeError( f\\\"new container unhealthy after recreate (status={status})\\\" >\"]}"
+    }
+  ]
+}
