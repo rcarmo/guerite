@@ -106,6 +106,8 @@ impl DockerEffects for FakeDocker {
 #[derive(Clone, Debug, Default)]
 struct FakeNotifications {
     values: Arc<Mutex<Vec<Notification>>>,
+    startup_values: Arc<Mutex<Vec<Notification>>>,
+    startup_failure: Arc<Mutex<Option<String>>>,
 }
 
 #[async_trait]
@@ -115,6 +117,22 @@ impl NotificationEffects for FakeNotifications {
             .lock()
             .expect("notification lock")
             .push(notification.clone());
+        Ok(())
+    }
+
+    async fn startup_pushover(&self, notification: &Notification) -> Result<(), String> {
+        self.startup_values
+            .lock()
+            .expect("startup notification lock")
+            .push(notification.clone());
+        let failure = self
+            .startup_failure
+            .lock()
+            .expect("startup failure lock")
+            .clone();
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
         Ok(())
     }
 }
@@ -538,6 +556,171 @@ fn hostname_uses_os_value_in_a_sterile_environment() {
     let directory = tempfile::tempdir().expect("tempdir");
     let production = ProductionSettings::new(settings(directory.path())).expect("settings");
     assert_eq!(production.hostname(), system_hostname());
+}
+
+fn startup_entries(count: usize) -> Vec<guerite_schedule::ScheduleEntry> {
+    (0..count)
+        .map(|index| guerite_schedule::ScheduleEntry {
+            name: format!("app-{index:02}"),
+            label: format!(
+                "guerite.{}",
+                if index % 2 == 0 { "update" } else { "restart" }
+            ),
+            expression: "* * * * *".into(),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn startup_announcement_matches_python_rows_and_pushover_only() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut configured = settings(directory.path());
+    configured.notifications = BTreeSet::from(["startup".into()]);
+    let production = ProductionSettings::new(configured).expect("settings");
+    let hostname = production.hostname().to_owned();
+    let notifications = FakeNotifications::default();
+    let engine = ProductionScanEngine::from_parts(
+        production,
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(notifications.clone()),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+    let clock = guerite_schedule::Clock::new(1_735_732_800, "UTC");
+
+    let announcement = engine
+        .announce_startup(&startup_entries(12), &clock)
+        .await
+        .expect("announcement");
+
+    assert_eq!(announcement.rows.len(), 10);
+    assert_eq!(announcement.rows[0], "today 12:01 app-00 (update)");
+    assert_eq!(announcement.rows[9], "today 12:01 app-09 (restart)");
+    assert_eq!(
+        announcement.log_message,
+        format!("Upcoming checks: {}", announcement.rows.join("; "))
+    );
+    let expected = Notification {
+        title: format!("Guerite on {hostname}"),
+        body: format!(
+            "Starting Guerite, checks scheduled for:\n{}",
+            announcement.rows.join("\n")
+        ),
+    };
+    assert_eq!(announcement.notification, Some(expected.clone()));
+    assert_eq!(
+        notifications.startup_values.lock().expect("startup")[0],
+        expected
+    );
+    assert_eq!(
+        notifications
+            .values
+            .lock()
+            .expect("webhook-capable sink")
+            .len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn startup_no_checks_logs_without_notifying() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut configured = settings(directory.path());
+    configured.notifications = BTreeSet::from(["startup".into()]);
+    let notifications = FakeNotifications::default();
+    let engine = ProductionScanEngine::from_parts(
+        ProductionSettings::new(configured).expect("settings"),
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(notifications.clone()),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+
+    let announcement = engine
+        .announce_startup(&[], &guerite_schedule::Clock::new(1_735_732_800, "UTC"))
+        .await
+        .expect("announcement");
+
+    assert_eq!(announcement.log_message, "No upcoming checks found");
+    assert_eq!(announcement.rows, [] as [String; 0]);
+    assert!(announcement.notification.is_none());
+    assert_eq!(
+        notifications.startup_values.lock().expect("startup").len(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn startup_appends_prune_and_falls_back_to_utc() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut configured = settings(directory.path());
+    configured.notifications = BTreeSet::from(["startup".into()]);
+    configured.prune_cron = Some("30 13 * * *".into());
+    let engine = ProductionScanEngine::from_parts(
+        ProductionSettings::new(configured).expect("settings"),
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(FakeNotifications::default()),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+
+    let announcement = engine
+        .announce_startup(
+            &[],
+            &guerite_schedule::Clock::new(1_735_732_800, "Not/A-Timezone"),
+        )
+        .await
+        .expect("announcement");
+
+    assert_eq!(announcement.rows, ["today 13:30 (prune)"]);
+    assert!(
+        announcement
+            .notification
+            .as_ref()
+            .expect("notification")
+            .body
+            .ends_with("today 13:30 (prune)")
+    );
+}
+
+#[tokio::test]
+async fn startup_failure_is_reported_without_secret_or_sink_details() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut configured = settings(directory.path());
+    configured.notifications = BTreeSet::from(["startup".into()]);
+    let notifications = FakeNotifications::default();
+    notifications
+        .startup_failure
+        .lock()
+        .expect("failure")
+        .replace("secret token at https://private.invalid".into());
+    let engine = ProductionScanEngine::from_parts(
+        ProductionSettings::new(configured).expect("settings"),
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(notifications),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+
+    let announcement = engine
+        .announce_startup(
+            &startup_entries(1),
+            &guerite_schedule::Clock::new(1_735_732_800, "UTC"),
+        )
+        .await
+        .expect("non-fatal announcement");
+
+    assert_eq!(
+        announcement.notification_warning.as_deref(),
+        Some("Startup Pushover delivery failed")
+    );
+    assert!(
+        !announcement
+            .notification_warning
+            .as_deref()
+            .unwrap()
+            .contains("secret")
+    );
 }
 
 #[test]

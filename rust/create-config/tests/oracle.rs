@@ -49,6 +49,12 @@ fn build(attrs: &Value) -> guerite_create_config::CreatePlan {
 
 fn omit_null_create_optionals(mut value: Value) -> Value {
     if let Value::Object(object) = &mut value {
+        if object
+            .get("Env")
+            .is_some_and(|value| value.as_array().is_some_and(Vec::is_empty))
+        {
+            object.remove("Env");
+        }
         for key in [
             "Entrypoint",
             "Env",
@@ -192,6 +198,20 @@ fn null_optional_create_fields_are_omitted_like_engine_fixture_but_meaningful_va
     assert_eq!(plan.engine_request["HostConfig"]["Memory"], 0);
     assert_eq!(plan.engine_request["HostConfig"]["Binds"], json!([]));
     assert_engine_oracle(&attrs);
+}
+
+#[test]
+fn empty_environment_is_omitted_but_nonempty_array_and_map_values_survive() {
+    for env in [json!([]), json!({})] {
+        let attrs = json!({"Config": {"Env": env}});
+        let plan = build(&attrs);
+        assert_engine_oracle(&attrs);
+        assert!(!plan.engine_request.contains_key("Env"));
+    }
+    let array = build(&json!({"Config": {"Env": ["A=B", "PASSTHROUGH"]}}));
+    assert_eq!(array.engine_request["Env"], json!(["A=B", "PASSTHROUGH"]));
+    let object = build(&json!({"Config": {"Env": {"B": 0, "A": null}}}));
+    assert_eq!(object.engine_request["Env"], json!(["A", "B=0"]));
 }
 
 #[test]

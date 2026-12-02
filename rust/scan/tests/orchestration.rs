@@ -25,6 +25,9 @@ struct FakeEngine {
     calls: Mutex<Vec<String>>,
     prune: Mutex<PruneReport>,
     recover_error: Mutex<Option<(&'static str, EngineError)>>,
+    cancel_on_action: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    cancel_on_pull: Mutex<Option<tokio_util::sync::CancellationToken>>,
+    cancel_on_hook: Mutex<Option<tokio_util::sync::CancellationToken>>,
 }
 
 impl FakeEngine {
@@ -65,6 +68,9 @@ impl ScanEngine for FakeEngine {
 
     async fn pull_image(&self, image_ref: &str) -> Result<Option<ImagePull>, EngineError> {
         self.call(format!("pull:{image_ref}"));
+        if let Some(cancellation) = self.cancel_on_pull.lock().unwrap().take() {
+            cancellation.cancel();
+        }
         Ok(self.pull.lock().unwrap().clone())
     }
 
@@ -77,6 +83,9 @@ impl ScanEngine for FakeEngine {
             "action:{:?}:{}:notify={}",
             request.kind, request.container.view.name, request.notify
         ));
+        if let Some(cancellation) = self.cancel_on_action.lock().unwrap().take() {
+            cancellation.cancel();
+        }
         if let Some(error) = self.action_error.lock().unwrap().take() {
             return Err(error);
         }
@@ -107,6 +116,9 @@ impl ScanEngine for FakeEngine {
     }
 
     async fn run_hook(&self, request: HookRequest) -> Result<(), EngineError> {
+        if let Some(cancellation) = self.cancel_on_hook.lock().unwrap().take() {
+            cancellation.cancel();
+        }
         self.call(format!(
             "hook:{}:{}",
             request.name, request.container.view.name
@@ -880,6 +892,104 @@ async fn invalid_timezone_uses_utc_for_cron_matching() {
             .iter()
             .any(|call| call.contains("action:Restart:api"))
     );
+}
+
+#[tokio::test]
+async fn cancellation_stops_before_external_scan_work_and_flushes_state() {
+    let fake = FakeEngine::new();
+    let settings = settings();
+    let mut state = ScanState::default();
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    cancellation.cancel();
+
+    let error = Scan::new(&fake, &settings, &mut state, now(), "host")
+        .with_cancellation(cancellation)
+        .run_once()
+        .await
+        .expect_err("pre-cancelled scan");
+    assert!(error.recoverable);
+    assert_eq!(fake.calls(), ["save"]);
+}
+
+#[tokio::test]
+async fn cancellation_during_pull_prevents_starting_update_mutation() {
+    let mut fake = FakeEngine::new();
+    let settings = settings();
+    fake.lists.insert(
+        settings.update_label.clone(),
+        Ok(vec![container(
+            "api",
+            [(settings.update_label.as_str(), "* * * * *")],
+        )]),
+    );
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    *fake.cancel_on_pull.lock().unwrap() = Some(cancellation.clone());
+    let mut state = ScanState::default();
+
+    let error = Scan::new(&fake, &settings, &mut state, now(), "host")
+        .with_cancellation(cancellation)
+        .run_once()
+        .await
+        .expect_err("cancelled after pull");
+    assert!(error.recoverable);
+    assert!(fake.calls().iter().all(|call| !call.starts_with("action:")));
+}
+
+#[tokio::test]
+async fn cancellation_during_pre_check_prevents_starting_mutation() {
+    let mut fake = FakeEngine::new();
+    let mut settings = settings();
+    settings.lifecycle_hooks_enabled = true;
+    let mut target = container("api", [(settings.recreate_label.as_str(), "* * * * *")]);
+    target
+        .view
+        .labels
+        .insert(settings.pre_check_label.clone(), "check-before".into());
+    fake.lists
+        .insert(settings.recreate_label.clone(), Ok(vec![target]));
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    *fake.cancel_on_hook.lock().unwrap() = Some(cancellation.clone());
+    let mut state = ScanState::default();
+
+    let error = Scan::new(&fake, &settings, &mut state, now(), "host")
+        .with_cancellation(cancellation)
+        .run_once()
+        .await
+        .expect_err("cancelled after pre-check");
+    assert!(error.recoverable);
+    assert!(fake.calls().iter().all(|call| !call.starts_with("action:")));
+}
+
+#[tokio::test]
+async fn cancellation_after_one_action_does_not_start_the_next_container() {
+    let mut fake = FakeEngine::new();
+    let settings = settings();
+    fake.lists.insert(
+        settings.restart_label.clone(),
+        Ok(vec![
+            container("first", [(settings.restart_label.as_str(), "* * * * *")]),
+            container("second", [(settings.restart_label.as_str(), "* * * * *")]),
+        ]),
+    );
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    *fake.cancel_on_action.lock().unwrap() = Some(cancellation.clone());
+    let mut state = ScanState::default();
+
+    let error = Scan::new(&fake, &settings, &mut state, now(), "host")
+        .with_cancellation(cancellation)
+        .run_once()
+        .await
+        .expect_err("cancelled after first action");
+    assert!(error.recoverable);
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("action:"))
+            .count(),
+        1
+    );
+    assert_eq!(calls.last().map(String::as_str), Some("save"));
 }
 
 #[tokio::test]

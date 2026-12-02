@@ -1168,8 +1168,14 @@ def _normalize_protocol_mutation_request(operation: str, request: Any) -> Any:
     normalized = copy.deepcopy(request)
     query = normalized.get("query")
     if isinstance(query, dict):
+        for key in ("force", "v", "link"):
+            if key not in query:
+                continue
+            value = str(query[key]).lower()
+            if value in {"true", "false"}:
+                query[key] = value
         for key in ("v", "link"):
-            if str(query.get(key, "")).lower() == "false":
+            if query.get(key) == "false":
                 query.pop(key)
     return normalized
 

@@ -1,0 +1,47 @@
+[package]
+name = "guerite-effects"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+description = "Concrete assembly of Guerite lifecycle, Docker, state, recovery, and prune effects"
+
+[lib]
+name = "guerite_effects"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "0.1.92"
+chrono = "0.4.45"
+guerite-create-config = { path = "../create-config" }
+guerite-docker = { path = "../docker" }
+guerite-docker-lifecycle = { path = "../docker-lifecycle" }
+guerite-lifecycle = { path = "../lifecycle" }
+guerite-native = { path = "../native" }
+guerite-production = { path = "../production" }
+guerite-recovery-effects = { path = "../recovery-effects" }
+guerite-scan = { path = "../scan" }
+guerite-state = { path = "../state" }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+http = "1.4.0"
+tempfile = "3.23.0"
+http-body-util = "0.1.3"
+hyper = { version = "1.8.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["server", "tokio"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_const_for_fn = "allow"

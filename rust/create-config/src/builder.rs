@@ -188,6 +188,7 @@ impl CreateConfig {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn container_config(
     config: &Map<String, Value>,
     image: &str,
@@ -278,6 +279,12 @@ fn container_config(
         ),
         ("Runtime".into(), runtime.unwrap_or(Value::Null)),
     ]);
+    if request
+        .get("Env")
+        .is_some_and(|value| value.as_array().is_some_and(Vec::is_empty))
+    {
+        request.remove("Env");
+    }
     for key in [
         "Entrypoint",
         "Env",

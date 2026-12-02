@@ -213,8 +213,9 @@ async fn docker_event_gate_can_reject_by_base_name() {
 
     #[derive(Debug)]
     struct RejectApi;
+    #[async_trait::async_trait]
     impl EventGate for RejectApi {
-        fn allows(&self, observation: &EventObservation) -> bool {
+        async fn allows(&self, observation: &EventObservation) -> bool {
             observation.base_name != "api"
         }
     }

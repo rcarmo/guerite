@@ -1,0 +1,52 @@
+[package]
+name = "guerite-assembly"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+
+[[bin]]
+name = "guerite"
+path = "src/main.rs"
+
+[lib]
+name = "guerite_assembly"
+path = "src/lib.rs"
+
+[dependencies]
+async-trait = "0.1.92"
+clap = { version = "4.5", features = ["derive"] }
+chrono = "0.4.45"
+guerite-docker = { path = "../docker" }
+guerite-effects = { path = "../effects" }
+guerite-http-api = { path = "../http-api" }
+guerite-native = { path = "../native" }
+guerite-production = { path = "../production" }
+guerite-runtime = { path = "../runtime" }
+guerite-scan = { path = "../scan" }
+guerite-schedule = { path = "../schedule" }
+guerite-state = { path = "../state" }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+bytes = "1.12.2"
+http-body-util = "0.1.5"
+hyper = { version = "1.8.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.21", features = ["server", "tokio"] }
+serde_json = "1.0.154"
+tempfile = "3.23.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_const_for_fn = "allow"

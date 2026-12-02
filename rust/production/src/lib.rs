@@ -10,11 +10,12 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use guerite_docker::{Client, ListOptions, MutationEngine, RawRequest, ReadEngine};
 use guerite_native::Settings;
-use guerite_notify::{NotificationSettings, Notifier};
+use guerite_notify::{DeliveryOutcome, NotificationSettings, Notifier};
 use guerite_scan::{
     ActionOutcome, ActionRequest, EngineError, HookRequest, ImagePull, Notification, PruneReport,
     PruneRequest, ScanContainer, ScanEngine,
@@ -159,6 +160,21 @@ impl fmt::Debug for ProductionSettings {
             .field("notifications", &self.notifications)
             .field("hostname", &self.hostname)
             .finish()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StartupAnnouncement {
+    pub log_message: String,
+    pub rows: Vec<String>,
+    pub notification: Option<Notification>,
+    pub notification_warning: Option<String>,
+}
+
+impl StartupAnnouncement {
+    #[must_use]
+    pub const fn has_checks(&self) -> bool {
+        !self.rows.is_empty()
     }
 }
 
@@ -330,6 +346,7 @@ fn percent_reference(value: &str) -> String {
 #[async_trait]
 trait NotificationEffects: Send + Sync + fmt::Debug {
     async fn notify(&self, notification: &Notification) -> Result<(), String>;
+    async fn startup_pushover(&self, notification: &Notification) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug)]
@@ -354,6 +371,20 @@ impl NotificationEffects for NativeNotifications {
             return Err("both native notification sinks failed at the executor boundary".into());
         }
         Ok(())
+    }
+
+    async fn startup_pushover(&self, notification: &Notification) -> Result<(), String> {
+        let notifier = self.notifier.clone();
+        let title = notification.title.clone();
+        let body = notification.body.clone();
+        let outcome = tokio::task::spawn_blocking(move || notifier.deliver_pushover(&title, &body))
+            .await
+            .map_err(|_| "startup Pushover delivery failed")?;
+        if matches!(outcome, DeliveryOutcome::Failed(_)) {
+            Err("startup Pushover delivery failed".into())
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -419,6 +450,7 @@ pub struct ProductionScanEngine {
     state: Arc<dyn StateEffects>,
     lifecycle: Arc<dyn LifecycleService>,
     inspections: Arc<RwLock<BTreeMap<String, ContainerInspection>>>,
+    startup_announced: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for ProductionScanEngine {
@@ -469,6 +501,7 @@ impl ProductionScanEngine {
             state,
             lifecycle,
             inspections: Arc::new(RwLock::new(BTreeMap::new())),
+            startup_announced: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -496,6 +529,84 @@ impl ProductionScanEngine {
         self.state.save(state).map_err(ProductionError::State)
     }
 
+    /// Evaluate and deliver the one-time startup schedule announcement at the
+    /// caller-owned discovery instant. Call after the first discovery and before
+    /// mutation effects; this method never reads a clock or Docker state.
+    pub async fn announce_startup(
+        &self,
+        entries: &[guerite_schedule::ScheduleEntry],
+        now: &guerite_schedule::Clock,
+    ) -> Result<StartupAnnouncement, ProductionError> {
+        let effective = now
+            .in_timezone_or_utc()
+            .map_err(|error| ProductionError::Settings(error.to_string()))?;
+        let effective_clock =
+            guerite_schedule::Clock::new(effective.unix_seconds, effective.timezone);
+        let schedule_settings = guerite_schedule::ScheduleSettings::default();
+        let mut rows =
+            guerite_schedule::schedule_summary(entries, &effective_clock, &schedule_settings)
+                .into_iter()
+                .map(|item| item.rendered)
+                .collect::<Vec<_>>();
+        let mut prune_state = guerite_schedule::PruneState::default();
+        if let Some(next_prune) = guerite_schedule::next_prune_time(
+            &mut prune_state,
+            self.settings.monitor.prune_cron.as_deref(),
+            &effective_clock,
+        ) {
+            rows.push(format!(
+                "{} (prune)",
+                format_schedule_time(&next_prune, &effective_clock)?
+            ));
+        }
+
+        let log_message = if rows.is_empty() {
+            "No upcoming checks found".to_owned()
+        } else {
+            format!("Upcoming checks: {}", rows.join("; "))
+        };
+        log::info!("{log_message}");
+        let notification = if rows.is_empty()
+            || !self
+                .settings
+                .notifications
+                .enabled_events()
+                .contains("startup")
+        {
+            None
+        } else {
+            Some(Notification {
+                title: format!("Guerite on {}", self.settings.hostname()),
+                body: format!(
+                    "Starting Guerite, checks scheduled for:\n{}",
+                    rows.join("\n")
+                ),
+            })
+        };
+        let notification_warning = if let Some(notification) = notification.as_ref() {
+            if self
+                .notifications
+                .startup_pushover(notification)
+                .await
+                .is_ok()
+            {
+                None
+            } else {
+                let warning = "Startup Pushover delivery failed".to_owned();
+                log::warn!("{warning}");
+                Some(warning)
+            }
+        } else {
+            None
+        };
+        Ok(StartupAnnouncement {
+            log_message,
+            rows,
+            notification,
+            notification_warning,
+        })
+    }
+
     pub async fn recover_with_state(
         &self,
         stage: &str,
@@ -507,6 +618,26 @@ impl ProductionScanEngine {
 
 #[async_trait]
 impl ScanEngine for ProductionScanEngine {
+    async fn announce_startup(
+        &self,
+        entries: &[guerite_schedule::ScheduleEntry],
+        now: &guerite_schedule::Clock,
+    ) -> Result<(), EngineError> {
+        if self.startup_announced.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        match self.announce_startup(entries, now).await {
+            Ok(announcement) => {
+                tracing::info!("{}", announcement.log_message);
+                Ok(())
+            }
+            Err(error) => {
+                self.startup_announced.store(false, Ordering::Release);
+                Err(EngineError::recoverable(error.to_string()))
+            }
+        }
+    }
+
     async fn list_by_label(&self, label: &str) -> Result<Vec<ScanContainer>, EngineError> {
         let summaries = self
             .docker
@@ -802,6 +933,33 @@ fn map_scan_container(
         running: inspection.running.unwrap_or(true),
         has_healthcheck: inspection.lifecycle.has_healthcheck,
     })
+}
+
+fn format_schedule_time(
+    next: &guerite_schedule::ZonedClock,
+    reference: &guerite_schedule::Clock,
+) -> Result<String, ProductionError> {
+    use chrono::DateTime;
+
+    let next = DateTime::parse_from_rfc3339(&next.iso8601)
+        .map_err(|error| ProductionError::Settings(error.to_string()))?;
+    let reference = DateTime::from_timestamp(reference.unix_seconds, 0)
+        .ok_or_else(|| ProductionError::Settings("startup clock is outside RFC 3339 range".into()))?
+        .with_timezone(next.offset());
+    let next_date = next.date_naive();
+    let reference_date = reference.date_naive();
+    let date = if next_date == reference_date {
+        "today".to_owned()
+    } else if next_date
+        == reference_date
+            .succ_opt()
+            .expect("finite dates have a next day")
+    {
+        "tomorrow".to_owned()
+    } else {
+        next_date.to_string()
+    };
+    Ok(format!("{date} {}", next.format("%H:%M")))
 }
 
 fn string_member<'a>(

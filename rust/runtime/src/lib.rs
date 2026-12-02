@@ -432,15 +432,17 @@ pub struct EventObservation {
 /// Production state/action-cooldown seam for Docker events. The default compatibility
 /// gate permits every policy-monitored event; real assembly should supply the actual
 /// `MonitorState` gate because Python consults `_action_allowed` before waking.
+#[async_trait]
 pub trait EventGate: Send + Sync {
-    fn allows(&self, observation: &EventObservation) -> bool;
+    async fn allows(&self, observation: &EventObservation) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AllowAllEvents;
 
+#[async_trait]
 impl EventGate for AllowAllEvents {
-    fn allows(&self, _observation: &EventObservation) -> bool {
+    async fn allows(&self, _observation: &EventObservation) -> bool {
         true
     }
 }
@@ -514,7 +516,7 @@ pub fn spawn_event_listener_with_gate(
                             },
                         };
                         if guerite_native::monitor::is_monitored_event(&native, &settings)
-                            && gate.allows(&observation)
+                            && gate.allows(&observation).await
                         {
                             triggers.trigger_docker();
                         }
@@ -839,22 +841,21 @@ where
             joined = &mut scan => joined
                 .map_err(|error| RuntimeError::Scan(format!("scan task failed: {error}")))?,
             () = cancellation.cancelled() => {
-                let cooperative = tokio::time::timeout(self.shutdown_timeout, &mut scan).await;
-                match cooperative {
+                // A scan may currently be between or inside externally visible Docker steps.
+                // Aborting after a supervision timeout can orphan an ordinary swap or state save.
+                // Cancellation is observed cooperatively between scan actions; once in flight, the
+                // operation is allowed to reach a terminal journaled/non-journaled outcome.
+                match tokio::time::timeout(self.shutdown_timeout, &mut scan).await {
                     Ok(joined) => joined
                         .map_err(|error| RuntimeError::Scan(format!("scan task failed: {error}")))?,
-                    Err(_) if journaled.load(std::sync::atomic::Ordering::Acquire) => {
-                        scan.abort();
-                        let _ = scan.await;
-                        Err(RuntimeError::ScanStopTimeout {
-                            seconds: self.shutdown_timeout.as_secs(),
-                            journaled: true,
-                        })
+                    Err(_) => {
+                        tracing::warn!(
+                            journaled = journaled.load(std::sync::atomic::Ordering::Acquire),
+                            "scan exceeded the graceful deadline; awaiting terminal completion"
+                        );
+                        scan.await
+                            .map_err(|error| RuntimeError::Scan(format!("scan task failed: {error}")))?
                     }
-                    Err(_) => Err(RuntimeError::ScanStopTimeout {
-                        seconds: self.shutdown_timeout.as_secs(),
-                        journaled: false,
-                    }),
                 }
             }
         }
@@ -1019,7 +1020,7 @@ fn spawn_signal_listener(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
@@ -1151,16 +1152,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stuck_unjournaled_scanner_returns_bounded_error_without_abort() {
-        struct StuckScanner;
+    async fn stuck_unjournaled_scanner_finishes_after_grace_without_being_dropped() {
+        #[derive(Clone)]
+        struct StuckScanner(Arc<AtomicBool>);
         #[async_trait]
         impl Scanner for StuckScanner {
             async fn scan(&self, request: ScanRequest) -> Result<ScanReport, RuntimeError> {
                 request.cancellation.cancelled().await;
-                std::future::pending().await
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                self.0.store(true, Ordering::Release);
+                Ok(ScanReport::default())
             }
         }
-        let mut runtime = Runtime::new(Settings::default(), StuckScanner)
+        let finished = Arc::new(AtomicBool::new(false));
+        let mut runtime = Runtime::new(Settings::default(), StuckScanner(finished.clone()))
             .await
             .unwrap();
         runtime.shutdown_timeout = Duration::from_millis(10);
@@ -1169,29 +1174,28 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(2)).await;
             cancellation.cancel();
         });
-        let error = runtime.run().await.unwrap_err();
-        assert!(matches!(
-            error,
-            RuntimeError::ScanStopTimeout {
-                journaled: false,
-                ..
-            }
-        ));
+        runtime.run().await.unwrap();
+        assert!(finished.load(Ordering::Acquire));
     }
 
     #[tokio::test]
-    async fn stuck_journaled_scanner_is_aborted_after_bounded_grace() {
-        struct StuckScanner;
+    async fn journaled_scanner_is_not_aborted_after_bounded_grace() {
+        #[derive(Clone)]
+        struct StuckScanner(Arc<AtomicBool>);
         #[async_trait]
         impl Scanner for StuckScanner {
             async fn scan(&self, request: ScanRequest) -> Result<ScanReport, RuntimeError> {
                 request
                     .mutation_journaled
                     .store(true, std::sync::atomic::Ordering::Release);
-                std::future::pending().await
+                request.cancellation.cancelled().await;
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                self.0.store(true, Ordering::Release);
+                Ok(ScanReport::default())
             }
         }
-        let mut runtime = Runtime::new(Settings::default(), StuckScanner)
+        let finished = Arc::new(AtomicBool::new(false));
+        let mut runtime = Runtime::new(Settings::default(), StuckScanner(finished.clone()))
             .await
             .unwrap();
         runtime.shutdown_timeout = Duration::from_millis(10);
@@ -1200,14 +1204,8 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(2)).await;
             cancellation.cancel();
         });
-        let error = runtime.run().await.unwrap_err();
-        assert!(matches!(
-            error,
-            RuntimeError::ScanStopTimeout {
-                journaled: true,
-                ..
-            }
-        ));
+        runtime.run().await.unwrap();
+        assert!(finished.load(Ordering::Acquire));
     }
 
     #[tokio::test]

@@ -566,6 +566,22 @@ class ResultComparisonTests(unittest.TestCase):
 
         return result(ORACLE_ROLE), result(CANDIDATE_ROLE)
 
+    def test_remove_force_false_is_never_normalized_as_true(self) -> None:
+        left, right = self.comparison_fixture()
+        right["comparison"]["transcript"]["mutation_requests"][0]["query"] = {
+            "force": "false",
+            "v": "False",
+            "link": "False",
+        }
+        self.assertFalse(compare_results(left, right))
+
+    def test_non_boolean_remove_query_values_are_not_normalized(self) -> None:
+        left, right = self.comparison_fixture()
+        right["comparison"]["transcript"]["mutation_requests"][0]["query"] = {
+            "force": "1",
+        }
+        self.assertFalse(compare_results(left, right))
+
     def test_remove_volume_true_is_never_normalized_as_absent(self) -> None:
         left, right = self.comparison_fixture()
         right["comparison"]["transcript"]["mutation_requests"][0]["query"] = {

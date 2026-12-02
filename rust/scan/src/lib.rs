@@ -12,6 +12,7 @@ use guerite_schedule::{Clock, PruneState, ScheduleEntry};
 use guerite_state::{Action, KnownContainer, MonitorState};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ScanContainer {
@@ -221,6 +222,14 @@ impl EngineError {
 /// deliberately hidden behind `action` and belongs in `guerite-lifecycle`.
 #[async_trait]
 pub trait ScanEngine: Send + Sync + std::fmt::Debug {
+    async fn announce_startup(
+        &self,
+        _entries: &[ScheduleEntry],
+        _now: &Clock,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     async fn list_by_label(&self, label: &str) -> Result<Vec<ScanContainer>, EngineError>;
     async fn pull_image(&self, image_ref: &str) -> Result<Option<ImagePull>, EngineError>;
     async fn action(
@@ -267,6 +276,7 @@ pub struct Scan<'a> {
     state: &'a mut ScanState,
     now: DateTime<Utc>,
     hostname: String,
+    cancellation: Option<CancellationToken>,
 }
 
 impl<'a> Scan<'a> {
@@ -283,6 +293,25 @@ impl<'a> Scan<'a> {
             state,
             now,
             hostname: hostname.into(),
+            cancellation: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_cancellation(mut self, cancellation: CancellationToken) -> Self {
+        self.cancellation = Some(cancellation);
+        self
+    }
+
+    fn cancellation_checkpoint(&self) -> Result<(), EngineError> {
+        if self
+            .cancellation
+            .as_ref()
+            .is_some_and(CancellationToken::is_cancelled)
+        {
+            Err(EngineError::recoverable("scan cancelled cooperatively"))
+        } else {
+            Ok(())
         }
     }
 
@@ -303,6 +332,7 @@ impl<'a> Scan<'a> {
     }
 
     async fn run_once_inner(&mut self) -> Result<ScanReport, EngineError> {
+        self.cancellation_checkpoint()?;
         let mut report = ScanReport::default();
         let clock = self.clock();
         let prune_due = guerite_schedule::prune_due(
@@ -312,7 +342,8 @@ impl<'a> Scan<'a> {
         )
         .due;
 
-        let discovered = self.discover(&mut report).await;
+        let (discovered, discovery_succeeded) = self.discover(&mut report).await;
+        self.cancellation_checkpoint()?;
         let ordered = stable_order_by_compose(discovered, self.settings);
 
         let known = ordered
@@ -322,6 +353,12 @@ impl<'a> Scan<'a> {
                 name: container.view.name.clone(),
             })
             .collect::<Vec<_>>();
+        report.schedules = schedules(&ordered, self.settings);
+        if discovery_succeeded {
+            self.engine
+                .announce_startup(&report.schedules, &clock)
+                .await?;
+        }
         let detections = self.state.monitor.observe_known_containers(known);
         if !detections.is_empty() {
             report
@@ -330,6 +367,7 @@ impl<'a> Scan<'a> {
         }
 
         for stage in ["stalled-upgrades", "manual-intervention", "failed-upgrades"] {
+            self.cancellation_checkpoint()?;
             report.trace.push(TraceEvent::Recovery {
                 stage: stage.into(),
             });
@@ -345,7 +383,6 @@ impl<'a> Scan<'a> {
         if ordered.is_empty() {
             report.metrics.scans_skipped = 1;
         }
-        report.schedules = schedules(&ordered, self.settings);
 
         let mut rolling_seen: BTreeSet<Option<String>> = BTreeSet::new();
         let base_map: BTreeMap<String, ScanContainer> = ordered
@@ -354,6 +391,7 @@ impl<'a> Scan<'a> {
             .collect();
 
         for container in ordered {
+            self.cancellation_checkpoint()?;
             let base_name = guerite_native::monitor::base_name(&container.view);
             if self.settings.rolling_restart
                 && rolling_seen.contains(&compose_project(&container.view))
@@ -385,6 +423,7 @@ impl<'a> Scan<'a> {
         }
 
         if prune_due {
+            self.cancellation_checkpoint()?;
             report.trace.push(TraceEvent::Prune);
             let notify = self.notify_enabled("prune");
             match self
@@ -396,7 +435,9 @@ impl<'a> Scan<'a> {
                 Err(error) => self.record_effect_error(error, &mut report, "prune")?,
             }
         }
+        self.cancellation_checkpoint()?;
         self.flush_notifications(&mut report).await?;
+        self.cancellation_checkpoint()?;
         report.trace.push(TraceEvent::Save);
         self.record_engine_result(
             self.engine.save(&self.state.monitor).await,
@@ -406,9 +447,10 @@ impl<'a> Scan<'a> {
         Ok(report)
     }
 
-    async fn discover(&self, report: &mut ScanReport) -> Vec<ScanContainer> {
+    async fn discover(&self, report: &mut ScanReport) -> (Vec<ScanContainer>, bool) {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut succeeded = false;
         for label in [
             &self.settings.update_label,
             &self.settings.restart_label,
@@ -417,6 +459,7 @@ impl<'a> Scan<'a> {
         ] {
             match self.engine.list_by_label(label).await {
                 Ok(containers) => {
+                    succeeded = true;
                     report.trace.push(TraceEvent::Discovery {
                         label: label.clone(),
                         count: containers.len(),
@@ -456,7 +499,7 @@ impl<'a> Scan<'a> {
                     .contains(&container.view.name)
             });
         }
-        selected
+        (selected, succeeded)
     }
 
     fn dependencies_blocked(
@@ -603,6 +646,7 @@ impl<'a> Scan<'a> {
                 report,
             )
             .await;
+            self.cancellation_checkpoint()?;
         }
 
         if update_due {
@@ -921,6 +965,7 @@ impl<'a> Scan<'a> {
                     .cloned()
             })
             .flatten();
+        self.cancellation_checkpoint()?;
         report.trace.push(TraceEvent::Action {
             container: container.view.name.clone(),
             kind,
