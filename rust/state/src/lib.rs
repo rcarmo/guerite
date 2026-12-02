@@ -11,8 +11,8 @@ mod state;
 
 pub use chrono::{DateTime, Duration, Utc};
 pub use persistence::{
-    FileOperations, LoadIssue, LoadIssueKind, LoadReport, OsFileOperations, SaveIssue, SaveReport,
-    StateFile, StatePaths, StateStore, atomic_write_json,
+    FileOperations, HealthFileCreation, LoadIssue, LoadIssueKind, LoadReport, OsFileOperations,
+    SaveIssue, SaveReport, StateFile, StatePaths, StateStore, atomic_write_json,
 };
 pub use policy::{Action, GateDecision, RestartFailure};
 pub use recovery::{

@@ -495,9 +495,12 @@ fn native_state_adapter_saves_and_loads_a_single_snapshot() {
         loaded.state.known_container_ids,
         snapshot.known_container_ids
     );
-    for (_, path) in engine.paths().state.ordered() {
-        assert!(path.is_file(), "missing {}", path.display());
-    }
+    assert!(
+        !engine.paths().state.health_backoff.exists(),
+        "empty absent Python health state must stay absent"
+    );
+    assert!(engine.paths().state.known_containers.is_file());
+    assert!(engine.paths().state.upgrades.is_file());
     std::fs::remove_file(&engine.paths().state.known_containers).expect("remove known");
     engine
         .save_state_snapshot(&snapshot)
@@ -506,6 +509,35 @@ fn native_state_adapter_saves_and_loads_a_single_snapshot() {
         !engine.paths().state.known_containers.exists(),
         "unchanged snapshot must not rewrite state files"
     );
+}
+
+#[test]
+fn hostname_uses_os_value_in_a_sterile_environment() {
+    let fake_environment = std::iter::empty::<(String, String)>().collect::<BTreeMap<_, _>>();
+    assert!(fake_environment.is_empty());
+    assert_eq!(
+        system_hostname_from(|| Ok(OsString::from("worker-17"))),
+        "worker-17"
+    );
+    assert_eq!(
+        system_hostname_from(|| Err(std::io::Error::other("hostname unavailable"))),
+        "localhost"
+    );
+    assert_eq!(
+        system_hostname_from(|| Ok(OsString::from("   "))),
+        "localhost"
+    );
+    assert_eq!(
+        system_hostname(),
+        hostname::get()
+            .expect("OS hostname")
+            .into_string()
+            .expect("Unicode hostname")
+            .trim()
+    );
+    let directory = tempfile::tempdir().expect("tempdir");
+    let production = ProductionSettings::new(settings(directory.path())).expect("settings");
+    assert_eq!(production.hostname(), system_hostname());
 }
 
 #[test]

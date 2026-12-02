@@ -12,6 +12,15 @@ use tempfile::Builder;
 use crate::state::{MonitorState, UpgradeState};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HealthFileCreation {
+    /// Historical/debug behavior: always atomically create or replace the file.
+    AlwaysCreate,
+    /// Python parity for ordinary monitor cycles: skip an empty absent health
+    /// file, but atomically replace an existing file with `{}` to clear stale data.
+    PreserveAbsent,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StateFile {
     HealthBackoff,
     KnownContainers,
@@ -413,6 +422,22 @@ impl<F: FileOperations> StateStore<F> {
     }
 
     pub fn save_health(&self, state: &MonitorState) -> io::Result<()> {
+        self.save_health_with_policy(state, HealthFileCreation::AlwaysCreate)
+    }
+
+    /// Save health state with explicit file-creation semantics.
+    pub fn save_health_with_policy(
+        &self,
+        state: &MonitorState,
+        creation: HealthFileCreation,
+    ) -> io::Result<()> {
+        if creation == HealthFileCreation::PreserveAbsent && state.health_backoff.is_empty() {
+            match self.files.read(self.paths.path(StateFile::HealthBackoff)) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+                Ok(_) => {}
+            }
+        }
         let serializable: BTreeMap<&str, String> = state
             .health_backoff
             .iter()
@@ -458,6 +483,18 @@ impl<F: FileOperations> StateStore<F> {
     /// Best-effort save all persisted slices in the same order as a completed
     /// Python monitor pass: health, upgrades, then known containers.
     pub fn save_all(&self, state: &MonitorState) -> SaveReport {
+        self.save_all_with_health_policy(state, HealthFileCreation::PreserveAbsent)
+    }
+
+    /// Save the persisted monitor snapshot with configurable health-primary
+    /// creation. Assembly shutdown and ordinary scan flush should use this
+    /// reusable default policy through `save_all` while durable upgrade writes
+    /// continue to call `save_upgrades` directly.
+    pub fn save_all_with_health_policy(
+        &self,
+        state: &MonitorState,
+        health_creation: HealthFileCreation,
+    ) -> SaveReport {
         match self.find_alias() {
             Ok(Some((left, right))) => {
                 return SaveReport {
@@ -485,7 +522,10 @@ impl<F: FileOperations> StateStore<F> {
         }
 
         let attempts = [
-            (StateFile::HealthBackoff, self.save_health(state)),
+            (
+                StateFile::HealthBackoff,
+                self.save_health_with_policy(state, health_creation),
+            ),
             (StateFile::Upgrades, self.save_upgrades(state)),
             (
                 StateFile::KnownContainers,
@@ -797,6 +837,49 @@ mod tests {
     }
 
     #[test]
+    fn save_all_preserves_absent_empty_health_but_clears_existing_file() {
+        let directory = TestDirectory::new();
+        let base = directory.path().join("state.json");
+        let store = StateStore::new(StatePaths::from_primary(
+            base.to_string_lossy().into_owned(),
+        ));
+        let empty = MonitorState::default();
+
+        assert!(store.save_all(&empty).is_ok());
+        assert!(!base.exists());
+        assert!(store.paths().known_containers.exists());
+        assert!(store.paths().upgrades.exists());
+
+        fs::write(&base, br#"{"old":"2025-01-02T03:04:05+00:00"}"#).expect("seed old health");
+        assert!(store.save_all(&empty).is_ok());
+        assert_eq!(fs::read(&base).expect("read cleared health"), b"{}");
+
+        let mut with_health = MonitorState::default();
+        with_health.health_backoff.insert("id".into(), now());
+        assert!(store.save_all(&with_health).is_ok());
+        assert!(base.exists());
+    }
+
+    #[test]
+    fn explicit_always_create_health_policy_remains_available() {
+        let directory = TestDirectory::new();
+        let base = directory.path().join("state.json");
+        let store = StateStore::new(StatePaths::from_primary(
+            base.to_string_lossy().into_owned(),
+        ));
+
+        assert!(
+            store
+                .save_all_with_health_policy(
+                    &MonitorState::default(),
+                    HealthFileCreation::AlwaysCreate,
+                )
+                .is_ok()
+        );
+        assert_eq!(fs::read(base).expect("read health"), b"{}");
+    }
+
+    #[test]
     fn saves_python_schema_and_replaces_atomically() {
         let directory = TestDirectory::new();
         let base = directory.path().join("state.json");
@@ -987,12 +1070,18 @@ mod tests {
         );
         let report = store.save_all(&MonitorState::default());
 
-        assert_eq!(report.issues.len(), 3);
+        assert_eq!(report.issues.len(), 2);
         assert!(
             report
                 .issues
                 .iter()
                 .all(|issue| issue.kind == io::ErrorKind::PermissionDenied)
+        );
+        assert!(
+            report
+                .issues
+                .iter()
+                .all(|issue| issue.file != StateFile::HealthBackoff)
         );
     }
 }

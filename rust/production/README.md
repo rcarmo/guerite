@@ -23,7 +23,8 @@ The engine implements `guerite_scan::ScanEngine` and composes:
 - `guerite-native` policy-compatible `ScanContainer` values;
 - native Pushover/webhook fanout with Python-compatible title/body formatting delegated by `guerite-notify`;
 - lifecycle restart/recreate/hook delegation through the injected `LifecycleService` using a `LifecycleInvocation`, full `ContainerInspection`, and the same mutable `MonitorState` owned by `Scan`;
-- validated Python-compatible state paths, `load_state_snapshot()`, and explicit `save_state_snapshot(&MonitorState)`.
+- validated Python-compatible state paths, `load_state_snapshot()`, and explicit `save_state_snapshot(&MonitorState)` using the shared absent-health-preserving state policy; durable lifecycle upgrade writes remain on `save_upgrades`.
+- `system_hostname()` for scheduled notification assembly captures the real OS hostname and falls back to `localhost` only when OS lookup fails or is empty; it never depends on the `HOSTNAME` environment variable.
 
 `LifecycleService` is the runtime assembly seam. Its `action` and `recover` methods receive the authoritative state snapshot; action returns `ActionOutcome` so lifecycle event logs and success are captured by scan. A future Docker mutation adapter can implement it around `guerite-lifecycle::Lifecycle` and `guerite_lifecycle::Engine`. The captured `ContainerInspection` is the lifecycle crate's concrete neutral model. `UnavailableLifecycle` intentionally returns a fatal error rather than claiming mutations succeeded.
 

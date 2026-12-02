@@ -6,6 +6,7 @@
 //! complete.
 
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -25,6 +26,26 @@ use tokio::sync::RwLock;
 
 pub use guerite_lifecycle::ContainerInspection;
 pub use guerite_scan::ActionKind;
+
+const HOSTNAME_FALLBACK: &str = "localhost";
+
+/// Capture the machine hostname without consulting `HOSTNAME`.
+///
+/// This matches Python's `gethostname()` path and is the integration source for
+/// scheduled scanners and notifications.
+#[must_use]
+pub fn system_hostname() -> String {
+    system_hostname_from(hostname::get)
+}
+
+fn system_hostname_from(read: impl FnOnce() -> std::io::Result<OsString>) -> String {
+    read()
+        .ok()
+        .and_then(|value| value.into_string().ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| HOSTNAME_FALLBACK.to_owned())
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProductionError {
@@ -87,6 +108,7 @@ pub struct ProductionSettings {
     monitor: Settings,
     paths: ProductionPaths,
     notifications: NotificationSettings,
+    hostname: String,
 }
 
 impl ProductionSettings {
@@ -103,6 +125,7 @@ impl ProductionSettings {
             monitor,
             paths,
             notifications,
+            hostname: system_hostname(),
         })
     }
 
@@ -120,6 +143,11 @@ impl ProductionSettings {
     pub const fn notifications(&self) -> &NotificationSettings {
         &self.notifications
     }
+
+    #[must_use]
+    pub fn hostname(&self) -> &str {
+        &self.hostname
+    }
 }
 
 impl fmt::Debug for ProductionSettings {
@@ -129,6 +157,7 @@ impl fmt::Debug for ProductionSettings {
             .field("monitor", &self.monitor)
             .field("state_paths", &self.paths)
             .field("notifications", &self.notifications)
+            .field("hostname", &self.hostname)
             .finish()
     }
 }
@@ -451,6 +480,11 @@ impl ProductionScanEngine {
     #[must_use]
     pub fn paths(&self) -> &ProductionPaths {
         &self.settings.paths
+    }
+
+    #[must_use]
+    pub fn hostname(&self) -> &str {
+        self.settings.hostname()
     }
 
     #[must_use]
