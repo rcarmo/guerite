@@ -2,7 +2,7 @@
 
 ## Current checkpoint
 
-Committed checkpoint: `e7324e09a8369ccf0b9589eede20e49493cbd6d0` (`Assemble and verify the native Guerite service`).
+Committed native checkpoint: `b3635a21b463e82b630ab0266b24e490921dd6c8` (`Journal replacement identity and safely finish proved stalled recovery`). Release guard: `0434aeb2afceb64622bfa773c2b02c4361538094` (`Guard release publication and record native acceptance evidence`).
 
 At this checkpoint, `rust/assembly` is the composed native `guerite` service. It owns the runtime scanner, production scan engine, Docker/effects adapters, authoritative state, notifier, event gate, HTTP API, lifecycle hooks, recovery, and prune composition. The process has no Python fallback.
 
@@ -16,11 +16,13 @@ Verified evidence for the checkpoint includes:
   - `recreate_rollback`;
   - `scheduled_restart`;
 - native and Python Rust Anything HTTP replay: 46/46 for each, zero skips; the candidate launch was directly witnessed, and a deliberately failing candidate launched and failed as required;
-- the completed aggregate candidate run at `/tmp/guerite-migration-root-receipts/run-20261202T214633Z-634754.4DVOrz`: exit 0/PASS, all 17 crates, 335 original Python tests, 27 private scenario-harness unit tests, four Engine parity scenarios, and both 46/46 HTTP replays;
-- staged packaging context verification and the locked AArch64 release cross-build in that aggregate run;
+- the final aggregate candidate run at `/tmp/guerite-migration-root-receipts/run-20261202T223511Z-762319.B3YdHi`: exit 0/PASS on clean `b3635a2`, all 17 crates, 335 original Python tests, 27 private scenario-harness unit tests, four Engine parity scenarios, and both 46/46 HTTP replays from the no-fallback native candidate;
+- staged packaging context verification plus final locked AMD64 and AArch64 release builds and no-Docker `--check` in the release evidence;
 - no production Python caller is required by the assembled executable.
 
 The aggregate receipt above is a completed PASS and is also available through `/tmp/guerite-migration-root-receipts/current`. A Gortex review was not part of that run; Docker remained explicitly skipped.
+
+Same-swap recovery now has a durable journaled proof boundary: it may remove only the exact replacement identity after that replacement is proved stopped and the original is independently proved canonical, running, and healthy, and removal is non-forced. If identity, journal proof, original state, or drift checks are unavailable, the transition stays held rather than guessing.
 
 ## What remains deliberately outside the proof
 
@@ -34,11 +36,11 @@ The candidate `rust/Dockerfile` and verifier are staged packaging evidence only.
 
 ## Safety blockers
 
-The current unsafe/destructive legacy recovery and cleanup path remains a hold point. The same-swap recovery follow-up and release guard are under review; no PASS is claimed for them. Any accepted follow-up must still prove ownership, conservative cleanup, and failure handling before destructive operations are enabled.
+The durable same-swap recovery follow-up and release guard are committed and passing their reviewed checks. Old Python/unproved same-swap states, running replacements, and drifted identities remain held. Live legacy cut-over behavior is still unverified and must not be generalized beyond the proved native journal path.
 
 ## Gortex checkpoint review
 
-The checkpoint compare review remains **BLOCK**. The receipt `.git/port-baseline/gortex-native-checkpoint-review.json` reports zero rule findings, but **51 of 281 changed files** carry CRITICAL blast-radius risk, with **42 without graph-associated covering tests**. That graph result is distinct from successful private Cargo, scenario, replay, and process tests; those tests do not erase the coverage/blast-radius assessment.
+The latest required-fresh Gortex compare review remains **BLOCK**. `.git/port-baseline/gortex-final-review.json` reports zero rule findings, but **51 of 282 changed files** carry CRITICAL blast-radius risk, with **42 without graph-associated covering tests**. That graph result is distinct from successful private Cargo, scenario, replay, release, and process tests; those tests do not erase the coverage/blast-radius assessment.
 
 Treat this as a cut-over blocker, not release approval.
 
@@ -48,7 +50,7 @@ The migration is not ready for release until:
 
 1. retain and continue reproducing the completed 17-component aggregate PASS;
 2. resolve the Gortex compare verdict from BLOCK to explicit approval;
-3. complete review and audit of the same-swap recovery follow-up and release guard, replacing the destructive legacy/recovery hold with proved safe cleanup;
+3. validate the committed same-swap recovery and release guard in real private-Docker staging without weakening their held-state behavior;
 4. native Docker staging exercises the real endpoint and lifecycle without credentials or ambient-daemon shortcuts;
 5. AMD64 and ARM64 packaged artifacts receive their required native/image proof;
 6. a retained Python rollback image and executable rollback procedure are recorded;

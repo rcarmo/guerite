@@ -4,18 +4,17 @@ This directory is the reproducible migration and acceptance surface for the `rus
 
 ## Current checkpoint
 
-Checkpoint `e7324e09a8369ccf0b9589eede20e49493cbd6d0` assembled the real `guerite` binary. It is not the earlier 100%-fallback scaffold.
+Native checkpoint `b3635a21b463e82b630ab0266b24e490921dd6c8` completes the composed `guerite` service, including dual-reviewed durable same-swap recovery. Release guard `0434aeb2afceb64622bfa773c2b02c4361538094` is committed. This is not the earlier 100%-fallback scaffold.
 
 Verified checkpoint evidence:
 
-- locked `rust/assembly` build and native `--check` on AMD64;
-- locked `aarch64-unknown-linux-gnu` release cross-build plus QEMU `--check` (not ARM64 hardware or an ARM64 image);
+- locked AMD64 and `aarch64-unknown-linux-gnu` release builds, each followed by a no-Docker `--check` (AArch64 through QEMU, not native ARM64 hardware or an image);
 - 4/4 strict fake-Engine scenario comparisons: state, Docker mutations, notifications, and model/request details match the Python oracle;
 - native/oracle HTTP replay at 46/46 with zero skips, a directly witnessed candidate launch, and a deliberately failing negative candidate;
 - the assembled process executes Rust runtime/scan/effects/state/notification paths with no Python fallback;
 - private component, scenario, and process tests cover the assembled wiring described in [assembly/README.md](assembly/README.md).
 
-The completed aggregate candidate run at `/tmp/guerite-migration-root-receipts/run-20261202T214633Z-634754.4DVOrz` exited 0 with `PASS`. It covered all 17 crates, the 335 original Python tests, 27 private scenario-harness unit tests, the four Engine parity scenarios, and both 46/46 HTTP replays. Staged packaging context verification and the locked AArch64 release cross-build passed. Actual workspace Docker, a built/running image, registry behavior, and publication were still not exercised.
+The final aggregate candidate run at `/tmp/guerite-migration-root-receipts/run-20261202T223511Z-762319.B3YdHi` exited 0 with `PASS` on clean `b3635a2`: all 17 crates, 335 original Python tests, 27 private scenario-harness tests, the four Engine parity scenarios, and both 46/46 HTTP replays. It is the no-fallback candidate. Final locked AMD64 and AArch64 release builds passed their no-Docker `--check`; staged packaging context passed. Actual workspace Docker, a built/running image, registry behavior, and publication were not exercised.
 
 ## Safety and fixture model
 
@@ -47,14 +46,13 @@ rust/verify-native-replay.sh /absolute/path/to/guerite
 
 ## Current cut-over holds
 
-1. Gortex compare review is still **BLOCK**: zero rule findings, but 51 of 281 changed files have CRITICAL blast-radius risk, including 42 without graph-associated covering tests. Private tests passing do not satisfy that graph/coverage gate.
-2. Destructive legacy recovery/cleanup behavior remains a hold. The follow-up must prove ownership, conservative deletion, and failure handling before that path is enabled; the safe proved cleanup work is still pending.
+1. Required-fresh Gortex compare review is still **BLOCK**: zero rule findings, but 51 of 282 changed files have CRITICAL blast-radius risk, including 42 without graph-associated covering tests. Private tests passing do not satisfy that graph/coverage gate.
+2. Durable same-swap recovery is now implemented: cleanup can remove only the exact proved stopped replacement, and only after the original is proved canonical, running, and healthy. Python-held, unproved, still-running, or drifted state remains held conservatively. The committed release guard also passes; legacy Python cleanup limitations still require live cut-over review.
 3. Actual Docker daemon, Docker image, and registry verification have not run in this workspace. The ARM64 result is locked cross-build plus QEMU `--check`, not native hardware or image proof.
-4. The 17-component aggregate is now a passing acceptance checkpoint, but the same-swap recovery follow-up and release guard remain under review; their PASS is not claimed.
-5. The candidate does not yet establish release/canary/rollback approval.
+4. The aggregate is a passing acceptance checkpoint, not live release, canary, or rollback approval.
 
 The root [`Dockerfile`](../Dockerfile), root `Makefile`, Python tests, and existing workflows remain unchanged.
 
 ## Migration evidence and next work
 
-Dependency decisions, component evidence, and remaining blockers are recorded in [STATUS.md](STATUS.md), [PARITY.md](PARITY.md), [`research/`](research/), and component-local READMEs. Continue by resolving the Gortex blast-radius findings, completing review of the same-swap recovery follow-up and release guard, and running real private-Docker staging before considering package or registry cut-over.
+Dependency decisions, component evidence, and remaining blockers are recorded in [STATUS.md](STATUS.md), [PARITY.md](PARITY.md), [`research/`](research/), and component-local READMEs. Continue with live private-Docker staging, root-candidate packaging/image proof, legacy limitation review, and Gortex acceptance before considering publication or cut-over.
