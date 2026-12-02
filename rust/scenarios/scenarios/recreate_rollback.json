@@ -1,0 +1,193 @@
+{
+  "name": "recreate-start-failure-rollback",
+  "containers": [
+    {
+      "id": "api-0001",
+      "name": "api",
+      "image": "example.invalid/api:stable",
+      "image_id": "sha256:api-v1",
+      "labels": {
+        "guerite.recreate": "* * * * *"
+      },
+      "state": "running"
+    }
+  ],
+  "images": [
+    {
+      "id": "sha256:api-v1",
+      "tags": [
+        "example.invalid/api:stable"
+      ]
+    }
+  ],
+  "expected_mutations": [
+    "rename:api-0001:api-guerite-old-api-0001",
+    "create:api-guerite-new-api-0001",
+    "stop:api-0001",
+    "start:new-1",
+    "remove:new-1:force=true",
+    "rename:api-0001:api",
+    "start:api-0001"
+  ],
+  "inject_failures": {
+    "start:new-1": [
+      {
+        "status": 500,
+        "message": "injected new start failure"
+      }
+    ]
+  },
+  "expected_notifications": [
+    {
+      "path": "/webhook",
+      "content_type": "application/json",
+      "body": {
+        "title": "Guerite on {hostname}",
+        "message": "regex:Recreating api \\(scheduled recreate\\) \\(example\\.invalid/api:stable\\)\\nStopping container api \\(unknown\\)\\nRolled back api; recreate failed: .*injected new start failure.*\\nFailed to restart api: .*injected new start failure.*\\nRecreate for api deferred until .*"
+      }
+    }
+  ],
+  "expected_model": {
+    "containers": [
+      {
+        "id": "api-0001",
+        "name": "api",
+        "image": "example.invalid/api:stable",
+        "image_id": "sha256:api-v1",
+        "labels": {
+          "guerite.recreate": "* * * * *"
+        },
+        "state": "running"
+      }
+    ],
+    "images": [
+      {
+        "id": "sha256:api-v1",
+        "tags": [
+          "example.invalid/api:stable"
+        ]
+      }
+    ]
+  },
+  "environment": {
+    "GUERITE_NOTIFICATIONS": "recreate"
+  },
+  "expected_reads": [
+    "version",
+    "version",
+    "list:guerite.update",
+    "events",
+    "list:guerite.restart",
+    "list:guerite.recreate",
+    "inspect:api-0001",
+    "list:guerite.health_check",
+    "inspect-image:api-v1",
+    "inspect-image:api-v1",
+    "inspect-image:api-v1"
+  ],
+  "expected_state_files": {
+    "state_known.json": {
+      "container_ids": [
+        "api-0001"
+      ],
+      "container_names": [
+        "api"
+      ]
+    },
+    "state_upgrade.json": {}
+  },
+  "expected_mutation_requests": [
+    {
+      "method": "POST",
+      "query": {
+        "name": "api-guerite-old-api-0001"
+      },
+      "body": null
+    },
+    {
+      "method": "POST",
+      "query": {
+        "name": "api-guerite-new-api-0001"
+      },
+      "body": {
+        "Hostname": "api",
+        "Domainname": "",
+        "ExposedPorts": {},
+        "User": "",
+        "Tty": false,
+        "OpenStdin": false,
+        "StdinOnce": false,
+        "AttachStdin": false,
+        "AttachStdout": true,
+        "AttachStderr": true,
+        "Cmd": [
+          "test-command"
+        ],
+        "Image": "example.invalid/api:stable",
+        "NetworkDisabled": false,
+        "WorkingDir": "",
+        "HostConfig": {
+          "Binds": null,
+          "CapAdd": null,
+          "CapDrop": null,
+          "Devices": [],
+          "Dns": [],
+          "DnsOptions": [],
+          "DnsSearch": [],
+          "ExtraHosts": [],
+          "GroupAdd": [],
+          "Links": [],
+          "LogConfig": {
+            "Config": {},
+            "Type": "json-file"
+          },
+          "NetworkMode": "default",
+          "PortBindings": {},
+          "Privileged": false,
+          "ReadonlyRootfs": false,
+          "RestartPolicy": {
+            "Name": "no"
+          },
+          "SecurityOpt": [],
+          "ShmSize": 0,
+          "Tmpfs": {}
+        },
+        "Labels": {
+          "guerite.recreate": "* * * * *"
+        },
+        "StopSignal": "SIGTERM"
+      }
+    },
+    {
+      "method": "POST",
+      "query": {},
+      "body": null
+    },
+    {
+      "method": "POST",
+      "query": {},
+      "body": null
+    },
+    {
+      "method": "DELETE",
+      "query": {
+        "v": "False",
+        "link": "False",
+        "force": "True"
+      },
+      "body": null
+    },
+    {
+      "method": "POST",
+      "query": {
+        "name": "api"
+      },
+      "body": null
+    },
+    {
+      "method": "POST",
+      "query": {},
+      "body": null
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import ctypes
 import json
 import os
@@ -93,15 +94,24 @@ class FakeDockerHandler(BaseHTTPRequestHandler):
         self._json(404, {"message": f"fake Docker endpoint not implemented: {path}"})
 
     def do_POST(self) -> None:
-        self._json(404, {"message": f"fake Docker endpoint not implemented: {self._path()}"})
+        self._json(
+            404, {"message": f"fake Docker endpoint not implemented: {self._path()}"}
+        )
 
 
 def _free_port_error() -> NoReturn:
-    raise RuntimeError("PORT must name an available local TCP port for Guerite's HTTP API")
+    raise RuntimeError(
+        "PORT must name an available local TCP port for Guerite's HTTP API"
+    )
 
 
 def main() -> int:
     _die_with_parent()
+    parser = argparse.ArgumentParser(
+        description="Launch Python Guerite or an explicitly supplied native binary against private Docker"
+    )
+    parser.add_argument("--native-binary", type=Path)
+    args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     raw_port = os.environ.get("PORT")
     if not raw_port:
@@ -123,12 +133,15 @@ def main() -> int:
         env = {
             key: value
             for key, value in os.environ.items()
-            if key in {"HOME", "LANG", "LC_ALL", "PATH", "PYTHONPATH", "TMPDIR"}
+            if key in {"LANG", "LC_ALL", "PATH", "TMPDIR"}
         }
+        fixture_home = Path(state_dir) / "home"
+        fixture_home.mkdir()
         env.update(
             {
                 "DOCKER_HOST": f"tcp://127.0.0.1:{docker.server_port}",
                 "GUERITE_DOCKER_CONNECT_RETRIES": "0",
+                "HOME": str(fixture_home),
                 "GUERITE_HTTP_API": "true",
                 "GUERITE_HTTP_API_HOST": "127.0.0.1",
                 "GUERITE_HTTP_API_PORT": str(app_port),
@@ -141,12 +154,22 @@ def main() -> int:
         )
         venv_python = repo / ".venv" / "bin" / "python"
         python = str(venv_python) if venv_python.exists() else sys.executable
-        command = [python, "-m", "guerite"]
-        process = subprocess.Popen(command, cwd=repo, env=env)
+        native_value = args.native_binary or os.environ.get("GUERITE_NATIVE_BINARY")
+        if native_value:
+            native_binary = Path(native_value).expanduser().resolve()
+            if not native_binary.is_file():
+                raise RuntimeError(f"native binary is not a file: {native_binary}")
+            if not os.access(native_binary, os.X_OK):
+                raise RuntimeError(f"native binary is not executable: {native_binary}")
+            command = [str(native_binary)]
+        else:
+            command = [python, "-m", "guerite"]
+        env["PYTHONPATH"] = str(repo)
+        process = subprocess.Popen(command, cwd=repo, env=env, start_new_session=True)
 
         def stop_process(_signum: int, _frame: object) -> None:
             if process.poll() is None:
-                process.terminate()
+                os.killpg(process.pid, signal.SIGTERM)
 
         signal.signal(signal.SIGTERM, stop_process)
         signal.signal(signal.SIGINT, stop_process)
@@ -154,11 +177,11 @@ def main() -> int:
             return process.wait()
         finally:
             if process.poll() is None:
-                process.terminate()
+                os.killpg(process.pid, signal.SIGTERM)
                 try:
                     process.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=5)
             docker.shutdown()
             docker.server_close()
