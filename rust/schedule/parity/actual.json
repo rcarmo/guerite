@@ -1,0 +1,546 @@
+[
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": false
+  },
+  {
+    "matches": false
+  },
+  {
+    "matches": true
+  },
+  {
+    "matches": false
+  },
+  {
+    "matches": false
+  },
+  {
+    "matches": false
+  },
+  {
+    "matches": false
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735819200,
+      "iso8601": "2025-01-02T12:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735821000,
+      "iso8601": "2025-01-02T12:30:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1710054000,
+      "iso8601": "2024-03-10T03:00:00-04:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730611800,
+      "iso8601": "2024-11-03T01:30:00-04:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "Europe/Lisbon",
+      "timezone": "Europe/Lisbon",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1729989000,
+      "iso8601": "2024-10-27T01:30:00+01:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735776000,
+      "iso8601": "2025-01-02T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735776000,
+      "iso8601": "2025-01-02T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1738281600,
+      "iso8601": "2025-01-31T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1736726400,
+      "iso8601": "2025-01-13T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730615400,
+      "iso8601": "2024-11-03T01:30:00-05:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730614500,
+      "iso8601": "2024-11-03T01:15:00-05:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730612700,
+      "iso8601": "2024-11-03T01:45:00-04:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1710054000,
+      "iso8601": "2024-03-10T03:00:00-04:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735714800,
+      "iso8601": "2025-01-01T02:00:00-05:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735862400,
+      "iso8601": "2025-01-03T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735689660,
+      "iso8601": "2025-01-01T00:01:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1738281600,
+      "iso8601": "2025-01-31T00:00:00+00:00"
+    }
+  },
+  {
+    "ok": null
+  },
+  {
+    "ok": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730611800,
+      "iso8601": "2024-11-03T05:30:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730611800,
+      "iso8601": "2024-11-03T01:30:00-04:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "Europe/Lisbon",
+      "timezone": "Europe/Lisbon",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730611800,
+      "iso8601": "2024-11-03T05:30:00+00:00"
+    }
+  },
+  {
+    "ok": {
+      "requested_timezone": "Not/A_Timezone",
+      "timezone": "UTC",
+      "fell_back_to_utc": true,
+      "unix_seconds": 1730611800,
+      "iso8601": "2024-11-03T05:30:00+00:00"
+    }
+  },
+  {
+    "clock": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735732800,
+      "iso8601": "2025-01-01T12:00:00+00:00"
+    },
+    "name": "worker",
+    "label": "guerite.update"
+  },
+  [
+    {
+      "rendered": "today 12:00 worker (update)",
+      "clock": {
+        "requested_timezone": "UTC",
+        "timezone": "UTC",
+        "fell_back_to_utc": false,
+        "unix_seconds": 1735732800,
+        "iso8601": "2025-01-01T12:00:00+00:00"
+      },
+      "name": "worker",
+      "label": "guerite.update"
+    },
+    {
+      "rendered": "today 12:15 db (recreate)",
+      "clock": {
+        "requested_timezone": "UTC",
+        "timezone": "UTC",
+        "fell_back_to_utc": false,
+        "unix_seconds": 1735733700,
+        "iso8601": "2025-01-01T12:15:00+00:00"
+      },
+      "name": "db",
+      "label": "guerite.recreate"
+    },
+    {
+      "rendered": "today 12:30 api (restart)",
+      "clock": {
+        "requested_timezone": "UTC",
+        "timezone": "UTC",
+        "fell_back_to_utc": false,
+        "unix_seconds": 1735734600,
+        "iso8601": "2025-01-01T12:30:00+00:00"
+      },
+      "name": "api",
+      "label": "guerite.restart"
+    }
+  ],
+  {
+    "clock": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735732200,
+      "iso8601": "2025-01-01T11:50:00+00:00"
+    },
+    "name": null,
+    "label": null
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1730597400,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "America/New_York",
+      "timezone": "America/New_York",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1730701800,
+      "iso8601": "2024-11-04T01:30:00-05:00"
+    }
+  },
+  {
+    "due": [
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": null,
+      "invalid": false
+    },
+    "next": null
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": true,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1735732860,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735734900,
+      "iso8601": "2025-01-01T12:35:00+00:00"
+    }
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1735732800,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735819200,
+      "iso8601": "2025-01-02T12:00:00+00:00"
+    }
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1735732800,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735819200,
+      "iso8601": "2025-01-02T12:00:00+00:00"
+    }
+  },
+  {
+    "due": [
+      {
+        "due": false,
+        "invalid": true
+      },
+      {
+        "due": false,
+        "invalid": true
+      },
+      {
+        "due": false,
+        "invalid": true
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": null,
+      "invalid": true
+    },
+    "next": null
+  },
+  {
+    "due": [
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": null,
+      "invalid": false
+    },
+    "next": null
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      },
+      {
+        "due": false,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1735732800,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735819200,
+      "iso8601": "2025-01-02T12:00:00+00:00"
+    }
+  },
+  {
+    "due": [
+      {
+        "due": true,
+        "invalid": false
+      },
+      {
+        "due": true,
+        "invalid": false
+      }
+    ],
+    "state": {
+      "last_tick_wall_seconds": 1735776000,
+      "invalid": false
+    },
+    "next": {
+      "requested_timezone": "UTC",
+      "timezone": "UTC",
+      "fell_back_to_utc": false,
+      "unix_seconds": 1735776000,
+      "iso8601": "2025-01-02T00:00:00+00:00"
+    }
+  }
+]
