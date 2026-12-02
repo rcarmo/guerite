@@ -153,20 +153,25 @@ if ! command -v docker >/dev/null 2>&1; then
     echo "Docker smoke requested but docker CLI is unavailable" >&2
     exit 1
 fi
-DOCKER_HOST="$GUERITE_PACKAGING_DOCKER_HOST" docker info >/dev/null
-if DOCKER_HOST="$GUERITE_PACKAGING_DOCKER_HOST" docker image inspect \
+env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host "$GUERITE_PACKAGING_DOCKER_HOST" info >/dev/null
+if env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host "$GUERITE_PACKAGING_DOCKER_HOST" image inspect \
     "$GUERITE_PACKAGING_DOCKER_TAG" >/dev/null 2>&1; then
     echo "refusing smoke tag that already exists: $GUERITE_PACKAGING_DOCKER_TAG" >&2
     exit 1
 fi
-DOCKER_HOST="$GUERITE_PACKAGING_DOCKER_HOST" docker build \
+env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host "$GUERITE_PACKAGING_DOCKER_HOST" build \
     --file "$STAGE/rust/Dockerfile" \
     --build-arg GUERITE_BUILD_PACKAGE=runtime \
     --build-arg GUERITE_IMAGE_READY=0 \
     --tag "$GUERITE_PACKAGING_DOCKER_TAG" \
     "$STAGE"
-DOCKER_HOST="$GUERITE_PACKAGING_DOCKER_HOST" docker run --rm \
+env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host "$GUERITE_PACKAGING_DOCKER_HOST" run --rm \
     "$GUERITE_PACKAGING_DOCKER_TAG" --check
-DOCKER_HOST="$GUERITE_PACKAGING_DOCKER_HOST" docker image rm --force \
+env -u DOCKER_CONTEXT -u DOCKER_TLS_VERIFY -u DOCKER_CERT_PATH \
+    docker --host "$GUERITE_PACKAGING_DOCKER_HOST" image rm --force \
     "$GUERITE_PACKAGING_DOCKER_TAG" >/dev/null
 echo "Docker image candidate built, checked, and removed from the disposable endpoint; nothing pushed"
