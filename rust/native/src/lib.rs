@@ -2,6 +2,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fmt;
 
+pub mod monitor;
+
 pub const DEFAULT_UPDATE_LABEL: &str = "guerite.update";
 pub const DEFAULT_RESTART_LABEL: &str = "guerite.restart";
 pub const DEFAULT_RECREATE_LABEL: &str = "guerite.recreate";
@@ -473,7 +475,7 @@ fn python_whitespace(character: char) -> bool {
     character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
 }
 
-fn python_strip(value: &str) -> &str {
+pub(crate) fn python_strip(value: &str) -> &str {
     value.trim_matches(python_whitespace)
 }
 

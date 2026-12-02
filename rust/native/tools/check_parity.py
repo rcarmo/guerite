@@ -202,7 +202,7 @@ def cargo_command() -> str:
     return cargo
 
 
-def build_example() -> Path:
+def build_example(example: str = "dump_settings") -> Path:
     cargo = cargo_command()
     rustc = os.environ.get("RUSTC") or shutil.which("rustc")
     rustc_home_fallback = Path.home() / ".cargo" / "bin" / "rustc"
@@ -226,7 +226,7 @@ def build_example() -> Path:
             "--target",
             host,
             "--example",
-            "dump_settings",
+            example,
             "--message-format=json-render-diagnostics",
         ],
         cwd=CRATE,
@@ -239,14 +239,14 @@ def build_example() -> Path:
         message = json.loads(line)
         if (
             message.get("reason") == "compiler-artifact"
-            and message.get("target", {}).get("name") == "dump_settings"
+            and message.get("target", {}).get("name") == example
             and "example" in message.get("target", {}).get("kind", [])
             and message.get("executable")
         ):
             executables.append(Path(message["executable"]))
     if len(executables) != 1:
         raise SystemExit(
-            f"Cargo JSON reported {len(executables)} dump_settings executables; expected one"
+            f"Cargo JSON reported {len(executables)} {example} executables; expected one"
         )
     return executables[0]
 
