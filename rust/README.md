@@ -1,82 +1,60 @@
 # Guerite Rust migration
 
-This directory is the reproducible whole-app migration surface for the `rust` branch. It keeps the Python application unchanged while Rust Anything records behavior, owns the Rust front door, and verifies each port before cut-over. The `rust/native/` directory is separately owned and intentionally outside this workflow.
+This directory is the reproducible migration and acceptance surface for the `rust` branch. The original Python application and root packaging remain present as rollback/oracle references while `rust/assembly` provides the tested native service checkpoint.
 
-## Current state
+## Current checkpoint
 
-- Original Python baseline: 335 tests passing.
-- Gortex's original Python-only audit baseline: grade **B**, 72.7 across 518 callable symbols. The on-demand refreshed graph including this Rust snapshot is grade **C**, 69.2 across 770 callable symbols; that is a distinct broader-scope result, not a regression of the Python-only baseline.
-- Rust Anything plan: one Python unit (`guerite/`, 3,061 lines, 6 source files), marked caution because it currently contains the whole application.
-- Whole-app HTTP smoke recording: 46 baseline cases. Five are explicit; 41 are generated request traps, and almost all traps exercise missing-path/404 fallback behavior rather than migrated application logic. The current timing normalizer can replace both complete initial-scan metric lines with `[..]`, so these cases do **not** prove a scan occurred or that metric labels are stable.
-- Generated Rust front door: `rust/app/` with zero native unit tests at this stage.
-- Verified front-door parity: 46/46 cases, with a 100% fallback rate. This is intentionally a baseline, not a completed port.
-- Pure-pilot smoke: `is_monitored_event` has 213/213 recorded cases, 47 held-out cases in the latest gate, and a passing Rust Anything gate.
-- No production Python caller has been switched to Rust yet. The completed pilot is verified in isolation; the workflow deliberately does not rerun `go` in cut-over mode.
-- `app lift` remains blocked until every unit is implemented, gated, wired, and all undecided obligations are exercised, waived, or attested.
+Checkpoint `e7324e09a8369ccf0b9589eede20e49493cbd6d0` assembled the real `guerite` binary. It is not the earlier 100%-fallback scaffold.
 
-## Safety model
+Verified checkpoint evidence:
 
-`rust/fixtures/guerite_launcher.py` starts a private in-process fake Docker Engine. It exposes only the local endpoints needed by the original Docker SDK, always returns an empty container list, and never emits Docker events. The fixture uses temporary state, disables configured notification destinations, and sends no real Docker, Pushover, or webhook requests. The fixed bearer value in `http-cases.jsonl` is a public test value, never a deployment credential.
+- locked `rust/assembly` build and native `--check` on AMD64;
+- locked `aarch64-unknown-linux-gnu` release cross-build plus QEMU `--check` (not ARM64 hardware or an ARM64 image);
+- 4/4 strict fake-Engine scenario comparisons: state, Docker mutations, notifications, and model/request details match the Python oracle;
+- native/oracle HTTP replay at 46/46 with zero skips, a directly witnessed candidate launch, and a deliberately failing negative candidate;
+- the assembled process executes Rust runtime/scan/effects/state/notification paths with no Python fallback;
+- private component, scenario, and process tests cover the assembled wiring described in [assembly/README.md](assembly/README.md).
 
-The launcher constructs a minimal child environment instead of inheriting deployment `GUERITE_*`, `DOCKER_*`, or proxy variables. It binds both the fake Docker endpoint and the HTTP front door to loopback, uses temporary state, and keeps a fixed public fixture token local to the test process. On Linux the launcher uses `PR_SET_PDEATHSIG` and validates that the setup succeeded, so abrupt front-door death terminates the fixture; other platforms are explicitly unsupported for that guarantee. Normal shutdown uses a bounded SIGTERM grace period, with SIGKILL only as an eventual fallback. `harden-front-door.sh` is run after every front-door scaffold so regeneration cannot restore the generated all-interface listener.
+The completed aggregate candidate run at `/tmp/guerite-migration-root-receipts/run-20261202T214633Z-634754.4DVOrz` exited 0 with `PASS`. It covered all 17 crates, the 335 original Python tests, 27 private scenario-harness unit tests, the four Engine parity scenarios, and both 46/46 HTTP replays. Staged packaging context verification and the locked AArch64 release cross-build passed. Actual workspace Docker, a built/running image, registry behavior, and publication were still not exercised.
 
-The app recording normalizes only the two initial-scan counters. They are timing-sensitive because Guerite opens its HTTP listener immediately before its first monitor scan. Container, update, failure counts, authentication results, statuses, bodies, and all other response content remain strict.
+## Safety and fixture model
 
-## Reproduce it
+[`fixtures/guerite_launcher.py`](fixtures/guerite_launcher.py) starts a private loopback fake Docker Engine and does not contact a real daemon. It uses temporary state, disables real notification destinations, and exposes no deployment credentials. The launcher provides a Python oracle or launches the supplied native binary through an explicit fixture path, so replay can verify both sides without a Python fallback hidden inside the candidate.
 
-Install/provide these tools on `PATH` (plus the normal repository Python virtual environment):
+The scenario harness is under [`scenarios/`](scenarios/). Its four baseline cases compare state, mutations, notifications, request shapes, and transcripts. Rust Anything HTTP replay covers the preserved 46-case API/error inventory; it is useful, but not a replacement for lifecycle scenario coverage.
 
-- `rust-anything` 5.x
-- Oak Oil (`cargo-oil` / `cargo oil`) 0.4+
-- stable Rust, Cargo, rustfmt, and Clippy
-- Gortex, with an isolated read-only daemon tracking this repository
+## Evidence commands
 
-From the repository root on the `rust` branch:
+From the repository root:
 
 ```bash
-rust/migrate.sh analyze
-rust/migrate.sh record
-rust/migrate.sh scaffold
-GORTEX_DAEMON_SOCKET=/absolute/path/to/gortex.sock rust/migrate.sh verify
+# Build/check the assembled candidate
+CARGO_TARGET_DIR=/tmp/guerite-assembly-target \
+  cargo build --locked --manifest-path rust/assembly/Cargo.toml --bin guerite
+/tmp/guerite-assembly-target/debug/guerite --check
+
+# Full 17-component acceptance; do not shorten the matrix for release evidence
+rust/verify-migration.sh
+
+# Candidate acceptance (the verifier builds source and matches candidate SHA-256)
+rust/verify-migration.sh --candidate
+
+# Focused real replay verifier
+rust/verify-native-replay.sh /absolute/path/to/guerite
 ```
 
-`rust/migrate.sh all` performs analysis, recording, scaffolding, and verification. It never starts an external coding agent. `--help` requires no toolchain or repository prerequisites. Set `GUERITE_ALLOW_NO_GORTEX=1` only for an explicitly Gortex-free local check; verification removes stale Gortex outputs first and marks such a run skipped. Receipts and `.build/` artifacts are generated/ignored, not source.
+`rust/verify-migration.sh` records separate oracle/candidate JSON and text reports, pins the four scenarios and 46 HTTP manifests, requires a directly witnessed native launch, and writes a PASS verdict only after the requested mode finishes. See [PARITY.md](PARITY.md) for exact receipt and approval boundaries.
 
-## Automatic port loop
+## Current cut-over holds
 
-Rust Anything can hand `TASK.md` to a coding process that reads its prompt from standard input:
+1. Gortex compare review is still **BLOCK**: zero rule findings, but 51 of 281 changed files have CRITICAL blast-radius risk, including 42 without graph-associated covering tests. Private tests passing do not satisfy that graph/coverage gate.
+2. Destructive legacy recovery/cleanup behavior remains a hold. The follow-up must prove ownership, conservative deletion, and failure handling before that path is enabled; the safe proved cleanup work is still pending.
+3. Actual Docker daemon, Docker image, and registry verification have not run in this workspace. The ARM64 result is locked cross-build plus QEMU `--check`, not native hardware or image proof.
+4. The 17-component aggregate is now a passing acceptance checkpoint, but the same-swap recovery follow-up and release guard remain under review; their PASS is not claimed.
+5. The candidate does not yet establish release/canary/rollback approval.
 
-```bash
-rust/migrate.sh port
-```
+The root [`Dockerfile`](../Dockerfile), root `Makefile`, Python tests, and existing workflows remain unchanged.
 
-The workflow no longer accepts or invokes an agent command. `rust/migrate.sh port` runs only Rust Anything scaffold/record without an agent. Give the resulting `TASK.md` to an explicitly approved MAI Code 2 session, edit only the generated `src/port.rs`, then rerun `rust/migrate.sh port`; that path runs build/diff/gate in isolation and never enables the Python binding or rewrites production Python. The separate `app wire` step remains an explicit reviewed cut-over action.
+## Migration evidence and next work
 
-The scaffold path profiles the 335-test workload, bridges the selected pure pilot, records behavior, and writes `TASK.md`. Completed implementation is verified with build/diff/gate. The current one-unit analyzer shape means later migration work can be large; splitting behavior into independently testable internal Rust modules remains preferred even though Python is analyzed as one unit.
-
-## Authoritative checks
-
-`rust/migrate.sh verify` runs, in order:
-
-1. all Python tests;
-2. `cargo oil build` and `cargo oil test` for the Rust front door;
-3. ordinary `cargo check --all-targets` and `cargo test --all-targets`;
-4. `rust/native/` fmt, Clippy, tests, Oak Oil tests, and 51-field Python parity for the native settings slice;
-5. all 46 whole-app replay cases, after checking the essential five-case inventory, exact pass/total equality, and zero skips;
-6. Gortex's repository audit when a socket is explicitly supplied.
-
-Replay uses the exact executable produced in `rust/.build/app-target`; it does not guess a Cargo `target/` path. That Rust artifact currently fronts the Python fixture, whose production behavior remains 100% fallback. The native settings crate is also independently testable but is not wired into Python or `rust/app/` yet.
-
-Oak Oil accelerates planning/execution. Ordinary Cargo remains authoritative for compilation and tests. Rust Anything replay is authoritative for black-box HTTP behavior. Receipts are written under `rust/receipts/` so independent auditors can inspect the exact result.
-
-## Port order
-
-1. Pure formatting/parsing utilities (`utils.py` and stateless monitor helpers), preserving Unicode and iteration-order behavior.
-2. Configuration parsing, using explicit typed values and preserving invalid-value fallbacks.
-3. Notification request construction/effect behavior, tested with local sinks only.
-4. Docker selection and read-only inspection behind a private client abstraction.
-5. Container lifecycle actions, rollback state, retry/backoff, and pruning.
-6. Scheduler, HTTP API, event listener, and CLI/service orchestration.
-7. Wire each completed unit into `rust/app/`, replay at 100%, then use `app lift` only when the fallback count is zero and obligations are resolved.
-
-Dependency decisions and the known remaining work are recorded in `rust/research/` and `rust/STATUS.md`.
+Dependency decisions, component evidence, and remaining blockers are recorded in [STATUS.md](STATUS.md), [PARITY.md](PARITY.md), [`research/`](research/), and component-local READMEs. Continue by resolving the Gortex blast-radius findings, completing review of the same-swap recovery follow-up and release guard, and running real private-Docker staging before considering package or registry cut-over.

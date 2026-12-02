@@ -10,21 +10,107 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: publish-${{ github.event.repository.name }}
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  release-preflight:
+    name: Validate approved release tag
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      permitted: ${{ steps.preflight.outputs.permitted }}
+      tag: ${{ steps.preflight.outputs.tag }}
+      approved_sha: ${{ steps.preflight.outputs.approved_sha }}
+      default_tip: ${{ steps.preflight.outputs.default_tip }}
+      update_latest: ${{ steps.preflight.outputs.update_latest }}
+    steps:
+      - name: Fetch tag and default branch ancestry
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Validate tag, ancestry, and latest policy
+        id: preflight
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ref_type="${REF_TYPE}"
+          ref_name="${REF_NAME}"
+          event_name="${EVENT_NAME}"
+          tag_commit="${GITHUB_SHA}"
+          default_branch="${DEFAULT_BRANCH}"
+
+          if [[ "$event_name" != push && "$event_name" != workflow_dispatch ]]; then
+            echo "permitted=false" >> "$GITHUB_OUTPUT"
+            echo "Unsupported release event: $event_name" >&2
+            exit 0
+          fi
+          if [[ "$ref_type" != tag || ! "$ref_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "permitted=false" >> "$GITHUB_OUTPUT"
+            echo "Release is only permitted for vMAJOR.MINOR.PATCH tags; got $ref_type $ref_name" >&2
+            exit 0
+          fi
+          if [[ "$ref_name" =~ [^0-9A-Za-z._-] || "$ref_name" == *$'\n'* ]]; then
+            echo "permitted=false" >> "$GITHUB_OUTPUT"
+            echo "Unsafe release tag name" >&2
+            exit 0
+          fi
+
+          git fetch --force --no-tags origin "+refs/heads/${default_branch}:refs/remotes/origin/${default_branch}"
+          git fetch --force origin "+refs/tags/${ref_name}:refs/tags/${ref_name}"
+          resolved_tag=$(git rev-parse --verify "refs/tags/${ref_name}^{commit}")
+          if [[ "$resolved_tag" != "$tag_commit" ]]; then
+            echo "permitted=false" >> "$GITHUB_OUTPUT"
+            echo "Tag did not resolve to GITHUB_SHA" >&2
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor "$resolved_tag" "refs/remotes/origin/${default_branch}"; then
+            echo "permitted=false" >> "$GITHUB_OUTPUT"
+            echo "Approved tag commit is not on the fetched default branch" >&2
+            exit 0
+          fi
+
+          default_tip=$(git rev-parse --verify "refs/remotes/origin/${default_branch}^{commit}")
+          update_latest=false
+          if [[ "$resolved_tag" == "$default_tip" ]]; then
+            update_latest=true
+          fi
+
+          printf 'permitted=true\n' >> "$GITHUB_OUTPUT"
+          printf 'approved_sha=%s\n' "$resolved_tag" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$ref_name" >> "$GITHUB_OUTPUT"
+          printf 'default_tip=%s\n' "$default_tip" >> "$GITHUB_OUTPUT"
+          printf 'update_latest=%s\n' "$update_latest" >> "$GITHUB_OUTPUT"
+
   # Build AMD64 image on native Intel runner
   build-amd64:
     name: Build AMD64 image
     runs-on: ubuntu-24.04
+    needs: release-preflight
+    if: ${{ needs.release-preflight.outputs.permitted == 'true' }}
     outputs:
       digest: ${{ steps.build.outputs.digest }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout approved tag commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-preflight.outputs.approved_sha }}
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -41,6 +127,18 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Verify AMD64 publish source immediately
+        shell: bash
+        env:
+          TAG: ${{ needs.release-preflight.outputs.tag }}
+          APPROVED_SHA: ${{ needs.release-preflight.outputs.approved_sha }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE"
+          git -C "$repo" fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          [[ "$(git -C "$repo" rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          [[ "$(git -C "$repo" rev-parse "refs/tags/${TAG}^{commit}")" == "$APPROVED_SHA" ]]
 
       - name: Build and push AMD64 image
         id: build
@@ -59,12 +157,18 @@ jobs:
   build-arm64:
     name: Build ARM64 image
     runs-on: ubuntu-24.04-arm
+    needs: release-preflight
+    if: ${{ needs.release-preflight.outputs.permitted == 'true' }}
     outputs:
       digest: ${{ steps.build.outputs.digest }}
 
     steps:
-      - name: Checkout repository
+      - name: Checkout approved tag commit
         uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-preflight.outputs.approved_sha }}
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -81,6 +185,18 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+
+      - name: Verify ARM64 publish source immediately
+        shell: bash
+        env:
+          TAG: ${{ needs.release-preflight.outputs.tag }}
+          APPROVED_SHA: ${{ needs.release-preflight.outputs.approved_sha }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE"
+          git -C "$repo" fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          [[ "$(git -C "$repo" rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          [[ "$(git -C "$repo" rev-parse "refs/tags/${TAG}^{commit}")" == "$APPROVED_SHA" ]]
 
       - name: Build and push ARM64 image
         id: build
@@ -95,13 +211,27 @@ jobs:
           cache-from: type=gha,scope=arm64
           cache-to: type=gha,mode=max,scope=arm64
 
-  # Merge digests into a single multi-arch manifest
+  # Publish an immutable multi-arch tag first, then update latest separately.
+# Destructive cleanup jobs are retained for audit but permanently gated off.
+# This workflow cannot govern release tags created before this guard existed;
+# enforce protected tags/default-branch updates with repository rulesets.
+# Registry state uses authenticated, typed OCI HTTP status checks (200/404 only).
   merge:
     name: Create multi-arch manifest
     runs-on: ubuntu-latest
-    needs: [build-amd64, build-arm64]
+    outputs:
+      previous_latest: ${{ steps.release-tags.outputs.previous_latest }}
+      update_latest: ${{ steps.release-tags.outputs.update_latest }}
+    needs: [release-preflight, build-amd64, build-arm64]
+    if: ${{ needs.release-preflight.outputs.permitted == 'true' && needs.build-amd64.result == 'success' && needs.build-arm64.result == 'success' }}
 
     steps:
+      - name: Re-fetch approved tag and default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-preflight.outputs.approved_sha }}
+          fetch-depth: 0
+          fetch-tags: true
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -112,33 +242,218 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=ref,event=tag
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Create and push multi-arch manifest
-        working-directory: /tmp
+      - name: Verify approved source and registry state
+        id: release-tags
+        shell: bash
+        env:
+          TAG: ${{ needs.release-preflight.outputs.tag }}
+          APPROVED_SHA: ${{ needs.release-preflight.outputs.approved_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Create manifest with both architectures
+          set -euo pipefail
+          image="${REGISTRY}/${IMAGE_NAME}"
+          repo="$GITHUB_WORKSPACE"
+          git -C "$repo" fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git -C "$repo" fetch --force --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          checked_out=$(git -C "$repo" rev-parse --verify HEAD)
+          tag_commit=$(git -C "$repo" rev-parse --verify "refs/tags/${TAG}^{commit}")
+          default_tip=$(git -C "$repo" rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}")
+          if [[ "$checked_out" != "$APPROVED_SHA" || "$tag_commit" != "$APPROVED_SHA" || "$tag_commit" != "$GITHUB_SHA" ]]; then
+            echo "Approved SHA, checked-out HEAD, tag, and event SHA diverged" >&2
+            exit 1
+          fi
+          if ! git -C "$repo" merge-base --is-ancestor "$tag_commit" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
+            echo "Approved tag is no longer on the default branch; refusing manifest publication" >&2
+            exit 1
+          fi
+          update_latest=false
+          if [[ "$tag_commit" == "$default_tip" ]]; then
+            update_latest=true
+          fi
+          printf 'update_latest=%s\n' "$update_latest" >> "$GITHUB_OUTPUT"
+          bearer=$(curl --fail-with-body --silent --show-error \
+            --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
+            "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          [[ -n "$bearer" ]] || { echo "Registry bearer token was absent" >&2; exit 1; }
+          typed_manifest_status() {
+            local reference=$1 prefix=$2
+            local accept='application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json'
+            local code
+            code=$(curl --silent --show-error \
+              --output "/tmp/${prefix}.body" \
+              --dump-header "/tmp/${prefix}.headers" \
+              --write-out '%{http_code}' \
+              --header "Authorization: Bearer ${bearer}" \
+              --header "Accept: ${accept}" \
+              "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${reference}") || {
+                echo "Registry request failed before an HTTP status was available" >&2
+                return 2
+              }
+            MANIFEST_HTTP_CODE=$code
+            MANIFEST_DIGEST=
+            if [[ "$code" == 200 ]]; then
+              MANIFEST_DIGEST=$(awk 'tolower($1) == "docker-content-digest:" {gsub("\r", "", $2); print $2; exit}' "/tmp/${prefix}.headers")
+              [[ "$MANIFEST_DIGEST" =~ ^sha256:[0-9a-fA-F]{64}$ ]] || {
+                echo "Registry 200 response omitted a valid manifest digest" >&2
+                return 3
+              }
+            elif [[ "$code" != 404 ]]; then
+              echo "Unexpected registry manifest HTTP status $code" >&2
+              return 4
+            fi
+          }
+
+          typed_manifest_status latest previous-latest
+          previous_latest=
+          if [[ "$MANIFEST_HTTP_CODE" == 200 ]]; then
+            previous_latest=$MANIFEST_DIGEST
+          else
+            previous_latest=ABSENT
+          fi
+
+          typed_manifest_status "$TAG" immutable-tag
+          if [[ "$MANIFEST_HTTP_CODE" == 200 ]]; then
+            echo "Immutable tag ${TAG} already exists; refusing overwrite" >&2
+            exit 1
+          fi
+          printf 'tag=%s\n' "$TAG" | tee -a "$GITHUB_OUTPUT"
+          printf 'previous_latest=%s\n' "$previous_latest" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Create and push immutable multi-arch tag
+        env:
+          TAG: ${{ steps.release-tags.outputs.tag }}
+          APPROVED_SHA: ${{ needs.release-preflight.outputs.approved_sha }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE"
+          image="${REGISTRY}/${IMAGE_NAME}"
+          git -C "$repo" fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          [[ "$(git -C "$repo" rev-parse HEAD)" == "$APPROVED_SHA" ]] || exit 1
+          [[ "$(git -C "$repo" rev-parse "refs/tags/${TAG}^{commit}")" == "$APPROVED_SHA" ]] || exit 1
+          bearer=$(curl --fail-with-body --silent --show-error \
+            --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
+            "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          code=$(curl --silent --show-error \
+            --output /tmp/immutable-absence.body \
+            --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${bearer}" \
+            --header 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${TAG}")
+          [[ "$code" == 404 ]] || {
+            echo "Immutable tag absence was not a typed HTTP 404; refusing publish" >&2
+            exit 1
+          }
           docker buildx imagetools create \
-            -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }} \
-            -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build-amd64.outputs.digest }} \
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ needs.build-arm64.outputs.digest }}
+            -t "${image}:${TAG}" \
+            "${image}@${{ needs.build-amd64.outputs.digest }}" \
+            "${image}@${{ needs.build-arm64.outputs.digest }}"
 
-      - name: Inspect merged image
+      - name: Inspect immutable tag
+        env:
+          TAG: ${{ steps.release-tags.outputs.tag }}
+        run: docker buildx imagetools inspect "${REGISTRY}/${IMAGE_NAME}:${TAG}"
+
+      - name: Publish rollback evidence
+        shell: bash
+        env:
+          TAG: ${{ steps.release-tags.outputs.tag }}
+          PREVIOUS_LATEST: ${{ steps.release-tags.outputs.previous_latest }}
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+          set -euo pipefail
+          image="${REGISTRY}/${IMAGE_NAME}"
+          {
+            printf 'tag=%s\n' "$TAG"
+            printf 'tag_reference=%s:%s\n' "$image" "$TAG"
+            printf 'previous_latest_digest=%s\n' "$PREVIOUS_LATEST"
+          } > /tmp/rollback-evidence.txt
+          cat /tmp/rollback-evidence.txt | tee "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain rollback evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ steps.release-tags.outputs.tag }}-rollback
+          path: /tmp/rollback-evidence.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Move latest only with fresh tip and rollback evidence
+        if: ${{ steps.release-tags.outputs.update_latest == 'true' }}
+        env:
+          TAG: ${{ steps.release-tags.outputs.tag }}
+          PREVIOUS_LATEST: ${{ steps.release-tags.outputs.previous_latest }}
+          APPROVED_SHA: ${{ needs.release-preflight.outputs.approved_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          image="${REGISTRY}/${IMAGE_NAME}"
+          repo="$GITHUB_WORKSPACE"
+          if [[ -z "$PREVIOUS_LATEST" ]]; then
+            echo "Rollback digest evidence is absent; refusing latest update" >&2
+            exit 1
+          fi
+          git -C "$repo" fetch --force origin "+refs/tags/${TAG}:refs/tags/${TAG}"
+          git -C "$repo" fetch --force --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+          tag_commit=$(git -C "$repo" rev-parse --verify "refs/tags/${TAG}^{commit}")
+          default_tip=$(git -C "$repo" rev-parse --verify "refs/remotes/origin/${DEFAULT_BRANCH}^{commit}")
+          if [[ "$tag_commit" != "$APPROVED_SHA" || "$tag_commit" != "$default_tip" ]]; then
+            echo "Default branch moved; refusing latest update" >&2
+            exit 1
+          fi
+          bearer=$(curl --fail-with-body --silent --show-error \
+            --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
+            "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          typed_manifest() {
+            local reference=$1 prefix=$2 code
+            code=$(curl --silent --show-error \
+              --output "/tmp/${prefix}.body" \
+              --dump-header "/tmp/${prefix}.headers" \
+              --write-out '%{http_code}' \
+              --header "Authorization: Bearer ${bearer}" \
+              --header 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${reference}") || return 2
+            MANIFEST_HTTP_CODE=$code
+            MANIFEST_DIGEST=
+            if [[ "$code" == 200 ]]; then
+              MANIFEST_DIGEST=$(awk 'tolower($1) == "docker-content-digest:" {gsub("\r", "", $2); print $2; exit}' "/tmp/${prefix}.headers")
+              [[ "$MANIFEST_DIGEST" == sha256:* ]] || return 3
+            elif [[ "$code" != 404 ]]; then
+              return 4
+            fi
+          }
+          typed_manifest "$TAG" latest-immutable
+          [[ "$MANIFEST_HTTP_CODE" == 200 ]] || {
+            echo "Immutable tag is not proven available; refusing latest update" >&2
+            exit 1
+          }
+          immutable_version_digest=$MANIFEST_DIGEST
+          typed_manifest latest latest-current
+          if [[ "$MANIFEST_HTTP_CODE" == 200 ]]; then
+            [[ "$PREVIOUS_LATEST" == "$MANIFEST_DIGEST" ]] || {
+              echo "Latest moved after rollback evidence was recorded" >&2
+              exit 1
+            }
+          elif [[ "$PREVIOUS_LATEST" != ABSENT ]]; then
+            echo "Latest disappeared or changed after rollback evidence was recorded" >&2
+            exit 1
+          fi
+          docker buildx imagetools create \
+            -t "${image}:latest" \
+            "${image}@${immutable_version_digest}"
 
   prune-releases:
     name: Prune old releases
     runs-on: ubuntu-latest
-    needs: merge
+    needs: [release-preflight, merge]
+    if: ${{ false }} # Destructive cleanup disabled; retain rollback evidence.
     permissions:
       contents: write
     steps:
@@ -186,7 +501,8 @@ jobs:
   cleanup:
     name: Cleanup old runs and tags
     runs-on: ubuntu-latest
-    needs: merge
+    needs: [release-preflight, merge]
+    if: ${{ false }} # Destructive cleanup disabled; retain rollback evidence.
     permissions:
       contents: write
       actions: write
@@ -295,18 +611,25 @@ jobs:
   cleanup-ghcr:
     name: Cleanup old GHCR images
     runs-on: ubuntu-latest
-    needs: merge
+    needs: [release-preflight, merge]
+    if: ${{ false }} # Destructive cleanup disabled; retain rollback evidence.
     permissions:
       packages: write
     steps:
       - name: Delete untagged images
         uses: actions/github-script@v7
+        env:
+          PREVIOUS_LATEST: ${{ needs.merge.outputs.previous_latest }}
         with:
           github-token: ${{ secrets.RELEASES_TOKEN || secrets.GITHUB_TOKEN }}
           script: |
             const keepCount = 5;
             const { owner, repo } = context.repo;
             const packageName = repo.toLowerCase();
+            const protectedDigest = process.env.PREVIOUS_LATEST || '';
+            if (protectedDigest) {
+              core.info(`Preserving rollback digest: ${protectedDigest}`);
+            }
             
             core.info(`Cleaning Docker images for repository: ${owner}/${repo}`);
             core.info(`Package name in registry: ${packageName}`);
@@ -352,18 +675,11 @@ jobs:
               // Keep the newest tagged versions, delete the rest
               const taggedToDelete = sortedTagged.slice(keepCount);
 
-              // Find the cutoff date: the oldest kept tagged version.
-              // Untagged versions newer than this are per-architecture
-              // images referenced by kept multi-arch manifests.
-              const oldestKept = sortedTagged.length > 0
-                ? new Date(sortedTagged[Math.min(keepCount, sortedTagged.length) - 1].created_at)
-                : new Date();
-              core.info(`Oldest kept tag created at: ${oldestKept.toISOString()}`);
-
-              const untaggedToDelete = untaggedVersions.filter(v =>
-                new Date(v.created_at) < oldestKept
-              );
-              core.info(`Untagged versions to delete: ${untaggedToDelete.length} (keeping ${untaggedVersions.length - untaggedToDelete.length} that may be referenced by kept tags)`);
+              // Untagged versions can be the per-architecture children of a
+              // retained rollback manifest. Keep them all; tagged manifest pruning
+              // is deterministic, while child reachability is not exposed here.
+              const untaggedToDelete = [];
+              core.info(`Untagged versions to delete: 0 (retaining ${untaggedVersions.length} possible rollback children)`);
               for (const version of untaggedToDelete) {
                 core.info(`Deleting untagged version ${version.id} (created: ${version.created_at})`);
                 try {
@@ -381,6 +697,10 @@ jobs:
               core.info(`Keeping ${keepCount} newest tagged versions, deleting ${taggedToDelete.length} older ones...`);
               for (const version of taggedToDelete) {
                 const tags = version.metadata?.container?.tags?.join(', ') || 'unknown';
+                if (version.name === protectedDigest) {
+                  core.info(`Keeping protected rollback digest ${version.name} with tags: ${tags}`);
+                  continue;
+                }
                 core.info(`Deleting version ${version.id} with tags: ${tags} (created: ${version.created_at})`);
                 try {
                   await deleteVersion({

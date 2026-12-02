@@ -25,7 +25,7 @@ Candidate mode records:
 - separate Python oracle and candidate scenario JSON;
 - separate Python oracle and native replay JSON **and text reports**, plus a manifest digest report.
 
-The mandatory fake-Docker baseline scenarios are exactly:
+The mandatory fake-Docker baseline scenarios are exactly (and the checkpoint 4/4 result is recorded, not inferred from HTTP replay):
 
 1. `no_restart`;
 2. `no_workload`;
@@ -36,15 +36,19 @@ The mandatory fake-Docker baseline scenarios are exactly:
 
 Candidate mode runs the complete component matrix, then performs a fresh locked `rust/assembly` build and selects that binary from Cargo JSON before scenarios or replay. A supplied path cannot bypass the source build and must match its SHA-256 exactly. A missing, changed, failed, or skipped case is fatal; if the current assembly does not compile, acceptance fails rather than falling back to an older executable.
 
+The completed `e7324e0` source run at `/tmp/guerite-migration-root-receipts/run-20261202T214633Z-634754.4DVOrz` exited 0 and recorded `PASS`: all 17 crates, 335 original Python tests, 27 private harness unit tests, four Engine parity scenarios, and both 46/46 HTTP runs. It also passed staged packaging context verification and the locked AArch64 release cross-build. The run wrote Docker as not run and Gortex as not run; those statuses are not converted into passes.
+
 ## Runtime no-Python proof and limits
 
-A successful native replay proves that the recorded HTTP candidate launches used the supplied executable for those 46 requests, with Python absent from the candidate process. It does **not** prove the entire application is Python-free. Broader no-Python proof is available only when the concrete runtime/assembly path has a production scanner, lifecycle, recovery, state, notification, and prune assembly and the corresponding packaged process has exercised those effects. Until then, component tests and private HTTP replay are bounded evidence, not whole-application parity.
+A successful native replay proves that the recorded HTTP candidate launches used the supplied executable for those 46 requests, with Python absent from the candidate process. At checkpoint `e7324e0`, the assembled candidate also passed four strict fake-Engine scenarios covering state, mutations, and notifications, and `rust/assembly` has a composed production scanner/lifecycle/recovery/state/notification/prune path. Together these are evidence of a non-Python runtime path and bounded assembly behavior, not proof of every deployment effect.
+
+Still to prove in the packaged/real-Docker environment: live socket/TLS behavior, complete lifecycle and recovery failure combinations, filesystem permissions/mount ownership, real notification destinations, and the previously held destructive cleanup policy.
 
 Still outside this acceptance matrix:
 
 - live Docker daemon/socket/group, TLS interoperability, and real container/image/network cleanup;
 - all monitor action and recovery combinations beyond the four private scenarios;
-- native ARM64 binaries/images and multi-architecture manifests;
+- native ARM64 hardware or ARM64 images/manifests; checkpoint ARM64 evidence is a locked cross-build plus QEMU `--check`, not native hardware;
 - real Pushover/webhook delivery and deployment credentials;
 - packaged filesystem permission and mount behavior;
 - canary, publication, and rollback operations.
@@ -63,7 +67,7 @@ The verifier never probes ambient Docker and writes `docker.status` as not run. 
 
 The script creates a fresh result subdirectory, reviews `--base main`, and accepts only the literal verdict `APPROVE`. `REVIEW`, `BLOCK`, unknown, missing, or malformed verdicts fail. Passing component/parity evidence cannot override a non-APPROVE verdict.
 
-Release acceptance still requires resolved production effects/lifecycle/recovery/prune/notification blockers, real Docker staging, AMD64 and ARM64 proof, and a retained Python rollback digest.
+The 17-component aggregate has completed with PASS for the receipt above (and the successful stable `current` pointer). This remains an acceptance checkpoint, not release approval. Gortex still reports BLOCK, actual Docker/image work remains not run, and the same-swap recovery follow-up plus release guard are still under review. Release acceptance still requires explicit Gortex approval, reviewed safe cleanup, real private-Docker staging, native/image proof for the required architectures, and a retained Python rollback digest.
 
 ## Common commands
 
