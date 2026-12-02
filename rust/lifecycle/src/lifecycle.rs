@@ -22,6 +22,7 @@ pub enum FailurePoint {
     PreUpdateHook,
     RenameOld,
     Create,
+    StopOldSharedMount,
     ConnectMacNetwork,
     StartNew,
     Health,
@@ -354,8 +355,25 @@ impl<'a> Lifecycle<'a> {
             )
             .await
         {
+            if source.has_writable_shared_mount() {
+                return self
+                    .finish_failure(
+                        FailurePoint::StopOldSharedMount,
+                        format!(
+                            "old container {base_name} could not be stopped and a writable shared mount is active: {error}"
+                        ),
+                        state,
+                        &source,
+                        options,
+                        warnings,
+                        hooks,
+                        upgrade_effects,
+                        journal.as_deref(),
+                    )
+                    .await;
+            }
             warnings.push(format!(
-                "failed to stop old container {base_name}: {error} (continuing)"
+                "failed to stop old container {base_name}: {error} (continuing without writable shared mounts)"
             ));
         }
 

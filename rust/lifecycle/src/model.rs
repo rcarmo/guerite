@@ -16,6 +16,67 @@ pub struct Mount {
     pub name: Option<String>,
     #[serde(default, rename = "Driver")]
     pub driver: Option<String>,
+    #[serde(default, rename = "Mode")]
+    pub mode: Option<String>,
+    #[serde(default, rename = "RW")]
+    pub writable: Option<bool>,
+}
+
+impl Mount {
+    fn is_writable_shared(&self) -> bool {
+        if !matches!(self.mount_type.as_str(), "bind" | "volume" | "") {
+            return false;
+        }
+        if self.writable == Some(false)
+            || self
+                .mode
+                .as_deref()
+                .is_some_and(|mode| mode.split(',').any(|option| option == "ro"))
+        {
+            return false;
+        }
+        // Reused container mounts are shared only when a source identity is
+        // present. For ambiguous bind/volume inspect data, fail safe because the
+        // new create path may still reconstruct that same source later.
+        self.mount_type == "bind"
+            || self.mount_type == "volume"
+            || self.source.is_some()
+            || self.name.is_some()
+    }
+}
+
+fn host_config_has_writable_shared_mount(host: &Map<String, Value>) -> bool {
+    if let Some(Value::Array(binds)) = host.get("Binds") {
+        if binds.iter().any(|bind| {
+            bind.as_str().is_none_or(|bind| {
+                !bind
+                    .rsplit_once(':')
+                    .is_some_and(|(_, mode)| mode.split(',').any(|option| option == "ro"))
+            })
+        }) {
+            return true;
+        }
+    }
+    match host.get("Mounts") {
+        Some(Value::Array(mounts)) => mounts.iter().any(|mount| {
+            let Some(mount) = mount.as_object() else {
+                return true;
+            };
+            if mount
+                .get("Type")
+                .and_then(Value::as_str)
+                .is_some_and(|kind| kind == "tmpfs")
+            {
+                return false;
+            }
+            !mount
+                .get("ReadOnly")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        }),
+        Some(Value::Null) | None => false,
+        Some(_) => true,
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -63,6 +124,12 @@ impl ContainerInspection {
     #[must_use]
     pub fn base_name(&self) -> String {
         self.name.trim_start_matches('/').to_owned()
+    }
+
+    #[must_use]
+    pub fn has_writable_shared_mount(&self) -> bool {
+        self.mounts.iter().any(Mount::is_writable_shared)
+            || host_config_has_writable_shared_mount(&self.host_config)
     }
 
     #[must_use]

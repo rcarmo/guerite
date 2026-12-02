@@ -4,12 +4,12 @@ Fake-first asynchronous lifecycle protocol for the native Guerite migration. Thi
 
 ## Public interface
 
-- `Lifecycle::recreate` follows Python `restart_container`: durable `in-progress` journaling, preflight and pre-check, pre-update hook, old rename, neutral create request, non-fatal old-stop error, MAC-network attachment, new start, injected health wait, promotion, old removal, post-update/post-check hooks, and terminal persistence.
+- `Lifecycle::recreate` follows Python `restart_container`: durable `in-progress` journaling, preflight and pre-check, pre-update hook, old rename, neutral create request, old stop, MAC-network attachment, new start, injected health wait, promotion, old removal, post-update/post-check hooks, and terminal persistence. A stop failure remains non-fatal only when no writable shared mount is identified.
 - `Lifecycle::restart_in_place` models the Python scheduled `container.restart()` path with pre/post check hooks.
 - `Engine` is an `async_trait` mutation boundary for inspect/create/rename/stop/start/restart/remove/network/exec/image operations. A later reviewed adapter can implement it without changing the state machine.
 - `Clock` splits monotonic `now` from real-wall `wall_now`. `TokioClock` and `PollingHealthWaiter` are provided; the latter's `Default` interval is nonzero.
 - `Lifecycle::with_journal_factory` injects `UpgradeJournalFactory`, which binds an `UpgradeJournal` to one immutable upgrade. Upgrades fail closed if `in-progress` cannot be durably saved before any hook or Engine effect. `StateUpgradeJournalFactory` atomically saves one caller-owned `MonitorState` through `StateStore` and restores memory if disk persistence fails.
-- `CreateContainerRequest`, `ContainerInspection`, `NetworkAttachment`, hook requests, and inspections are neutral serde payloads. Complete config and host-config JSON survive for adapter reconstruction.
+- `CreateContainerRequest`, `ContainerInspection`, `NetworkAttachment`, hook requests, and inspections are neutral serde payloads. Complete config and host-config JSON survive for adapter reconstruction. `Mount::writable`/`mode` carry inspect evidence, and `ContainerInspection::has_writable_shared_mount` conservatively also reads `HostConfig.Binds`/`Mounts` when inspect mount metadata is incomplete.
 - `LifecycleOutcome` reports success, rollback, or rollback failure; the failure point; hook observations; warnings; wall-clocked journal transitions; protected image IDs; and only genuinely obsolete old image IDs that became safe to release.
 
 Rollback attempts to remove/rename the new container before restoring the old production name while the old can still be restored. It retries removal after moving a stuck new container to a failed name and starts a restored old container even when the earlier stop failed. After old removal and healthy promotion, a late hook failure retains the replacement and reports it as a survivor rather than destroying it. No image removal is performed here.
@@ -17,7 +17,7 @@ Rollback attempts to remove/rename the new container before restoring the old pr
 ## Python behavior retained
 
 - Hook API failures and non-zero exits are warnings. Exit `0` is completed; sysexits-compatible `75` is also accepted.
-- Failure to stop the old container is logged and the mutation continues.
+- Failure to stop the old container continues only when no writable shared bind/volume is identified. With a writable or ambiguous shared bind/volume, the already-created replacement is removed without volume deletion, rollback restores/starts the old container, and the new container is never started.
 - Failure to remove the old container after promotion is non-fatal; it remains for stale rollback cleanup.
 - Health is checked before the new container receives the production name.
 - Post-update adapter incompatibility occurs after promotion/removal. The Rust protocol intentionally closes the old-Python hazard by retaining the healthy promoted replacement when the old is gone.
@@ -45,7 +45,7 @@ All tests use a recording in-memory `Engine`; they do not open a Docker socket o
 - exact successful swap, hook, MAC attachment, health, promotion, and removal order;
 - each primary rename/create/connect/start/health/promotion failure path;
 - pre-check/pre-update/post-update failures and adapter-incompatibility classification;
-- stop failure continuing, old removal remaining non-fatal;
+- stop failure continuing for no/shared-read-only mounts, but fail-safe rollback with no new start for writable or ambiguous shared mounts;
 - remove-new retry after a failed-name rename;
 - rollback survivor reporting and old/target image protection;
 - old restart after a failed stop;

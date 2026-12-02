@@ -325,6 +325,7 @@ fn source_container() -> ContainerInspection {
             mount_type: "volume".into(),
             name: Some("data".into()),
             driver: Some("remote".into()),
+            writable: Some(false),
             ..Mount::default()
         }],
         networks: vec![NetworkAttachment {
@@ -747,6 +748,112 @@ async fn stop_failure_continues_and_old_remove_failure_is_nonfatal() {
             .warnings
             .iter()
             .any(|warning| warning.contains("remove old rollback"))
+    );
+}
+
+#[tokio::test]
+async fn stop_failure_blocks_new_start_for_writable_shared_volume() {
+    let engine = FakeEngine::new();
+    engine.fail("stop", EngineErrorKind::Api, "stop refused");
+    let clock = TestClock::default();
+    let health = FakeHealth {
+        outcome: HealthOutcome::Healthy,
+    };
+    let mut source = source_container();
+    source.mounts[0].writable = Some(true);
+    source.mounts[0].mode = Some("rw,nocopy".into());
+
+    let outcome = lifecycle(&engine, &clock, &health)
+        .recreate(source, options())
+        .await;
+
+    assert_eq!(outcome.status, OutcomeStatus::RolledBack);
+    assert_eq!(
+        outcome.failure_point,
+        Some(FailurePoint::StopOldSharedMount)
+    );
+    assert!(
+        outcome
+            .failure
+            .as_deref()
+            .is_some_and(|failure| { failure.contains("writable shared mount") })
+    );
+    let transcript = engine.transcript();
+    assert!(
+        transcript
+            .iter()
+            .any(|call| call.starts_with("remove_new:new-id:true"))
+    );
+    assert!(
+        transcript
+            .iter()
+            .all(|call| !call.starts_with("start_new:"))
+    );
+    assert!(
+        transcript
+            .iter()
+            .all(|call| !call.starts_with("remove_old:"))
+    );
+    assert!(transcript.iter().all(|call| !call.contains("volume")));
+}
+
+#[tokio::test]
+async fn stop_failure_blocks_new_start_for_ambiguous_writable_bind() {
+    let engine = FakeEngine::new();
+    engine.fail("stop", EngineErrorKind::Api, "stop refused");
+    let clock = TestClock::default();
+    let health = FakeHealth {
+        outcome: HealthOutcome::Healthy,
+    };
+    let mut source = source_container();
+    source.mounts.clear();
+    source.host_config = serde_json::from_value(json!({
+        "Binds": ["/srv/app-data:/data"]
+    }))
+    .expect("host config");
+
+    let outcome = lifecycle(&engine, &clock, &health)
+        .recreate(source, options())
+        .await;
+
+    assert_eq!(outcome.status, OutcomeStatus::RolledBack);
+    assert_eq!(
+        outcome.failure_point,
+        Some(FailurePoint::StopOldSharedMount)
+    );
+    assert!(
+        engine
+            .transcript()
+            .iter()
+            .all(|call| !call.starts_with("start_new:"))
+    );
+}
+
+#[tokio::test]
+async fn stop_failure_continues_for_explicitly_read_only_bind() {
+    let engine = FakeEngine::new();
+    engine.fail("stop", EngineErrorKind::Api, "stop refused");
+    let clock = TestClock::default();
+    let health = FakeHealth {
+        outcome: HealthOutcome::Healthy,
+    };
+    let mut source = source_container();
+    source.mounts.clear();
+    source.host_config = serde_json::from_value(json!({
+        "Binds": ["/srv/reference:/reference:ro,z"]
+    }))
+    .expect("host config");
+
+    let outcome = lifecycle(&engine, &clock, &health)
+        .recreate(source, options())
+        .await;
+
+    assert_eq!(outcome.status, OutcomeStatus::Succeeded);
+    assert!(
+        engine
+            .transcript()
+            .iter()
+            .any(|call| call.starts_with("start_new:"))
     );
 }
 
