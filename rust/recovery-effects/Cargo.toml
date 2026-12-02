@@ -1,0 +1,28 @@
+[package]
+name = "guerite-recovery-effects"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+description = "State-aware Docker recovery and safe-prune effects for Guerite"
+
+[lib]
+name = "guerite_recovery_effects"
+path = "src/lib.rs"
+
+[dependencies]
+chrono = "0.4.42"
+guerite-state = { path = "../state" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_const_for_fn = "allow"
