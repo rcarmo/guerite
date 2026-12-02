@@ -1011,6 +1011,319 @@ async fn partial_recovery_failure_marks_persisted_state_failed_after_real_effect
 }
 
 #[tokio::test]
+async fn proven_replacement_cleanup_restores_old_then_deletes_exact_stopped_new_nonforce() {
+    let fake = FakeMutation::default();
+    let old_temp = "app-guerite-old-old-id";
+    let new_temp = "app-guerite-new-old-id";
+    fake.inspections.lock().expect("inspect").insert(
+        "old-id".into(),
+        json!({
+            "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
+            "Created": "2020-01-01T00:00:00Z", "Config": {"Labels": {}},
+            "State": {"Running": false, "Health": {"Status": "healthy"}}
+        }),
+    );
+    fake.reinspection_overrides
+        .lock()
+        .expect("overrides")
+        .insert(
+            "old-id".into(),
+            json!({
+                "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+                "Created": "2020-01-01T00:00:00Z",
+                "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
+                "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
+            }),
+        );
+    fake.inspections.lock().expect("inspect").insert(
+        "replacement-id".into(),
+        json!({
+            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+            "Created": "2020-01-01T00:00:01Z", "Config": {"Labels": {}},
+            "State": {"Running": false, "Status": "exited"}
+        }),
+    );
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    let service = service(&fake, state_store.clone());
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some(old_temp.into()),
+            replacement_temp_name: Some(new_temp.into()),
+        },
+    );
+
+    let events = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("proven cleanup");
+
+    assert!(state.upgrades.is_empty());
+    assert!(state_store.load().state.upgrades.is_empty());
+    assert!(
+        events
+            .iter()
+            .any(|event| event.contains("Removed stopped replacement"))
+    );
+    let requests = requests(&fake);
+    let restore = requests
+        .iter()
+        .position(|request| request.path == "/containers/old-id/rename")
+        .expect("restore rename");
+    let start = requests
+        .iter()
+        .position(|request| request.path == "/containers/old-id/start")
+        .expect("restore start");
+    let remove = requests
+        .iter()
+        .find(|request| {
+            request.path == "/containers/replacement-id" && request.method == http::Method::DELETE
+        })
+        .expect("replacement delete");
+    let old_proof = requests
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| request.path == "/containers/old-id/json")
+        .nth(1)
+        .map(|(index, _)| index)
+        .expect("post-start old proof");
+    let delete_index = requests
+        .iter()
+        .position(|request| {
+            request.path == "/containers/replacement-id" && request.method == http::Method::DELETE
+        })
+        .expect("delete index");
+    assert!(restore < start && start < old_proof && old_proof < delete_index);
+    assert!(remove.query.contains(&("force".into(), "false".into())));
+    assert!(remove.query.contains(&("v".into(), "false".into())));
+}
+
+#[tokio::test]
+async fn running_replacement_is_rejected_before_any_mutation() {
+    let fake = FakeMutation::default();
+    let old_temp = "app-guerite-old-old-id";
+    let new_temp = "app-guerite-new-old-id";
+    fake.inspections.lock().expect("inspect").insert(
+        "old-id".into(),
+        json!({
+            "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
+            "Config": {"Labels": {}}, "State": {"Running": false}
+        }),
+    );
+    fake.inspections.lock().expect("inspect").insert(
+        "replacement-id".into(),
+        json!({
+            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+            "Config": {"Labels": {}}, "State": {"Running": true}
+        }),
+    );
+    let temp = tempfile::tempdir().expect("temp");
+    let service = service(&fake, store(&temp));
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some(old_temp.into()),
+            replacement_temp_name: Some(new_temp.into()),
+        },
+    );
+
+    let events = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("running replacement retained");
+    assert_ne!(events, [] as [String; 0]);
+    assert!(state.upgrades.contains_key("old-id"));
+    assert!(
+        requests(&fake)
+            .iter()
+            .all(|request| request.method == http::Method::GET)
+    );
+}
+
+#[tokio::test]
+async fn complete_evidence_with_drift_or_unhealthy_old_never_deletes_replacement() {
+    for drift in [
+        "replacement-running",
+        "replacement-name",
+        "replacement-image",
+        "old-health",
+        "old-health-malformed",
+        "old-paused",
+        "old-restarting",
+        "old-status",
+    ] {
+        let fake = FakeMutation::default();
+        let old_temp = "app-guerite-old-old-id";
+        let new_temp = "app-guerite-new-old-id";
+        fake.inspections.lock().expect("inspect").insert(
+            "old-id".into(),
+            json!({
+                "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
+                "Config": {"Labels": {}}, "State": {"Running": false}
+            }),
+        );
+        fake.inspections.lock().expect("inspect").insert(
+            "replacement-id".into(),
+            json!({
+                "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+                "Config": {"Labels": {}}, "State": {"Running": false}
+            }),
+        );
+        let mut old_final = json!({
+            "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+            "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
+            "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
+        });
+        let mut replacement_final = json!({
+            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+            "Config": {"Labels": {}}, "State": {"Running": false}
+        });
+        match drift {
+            "replacement-running" => replacement_final["State"]["Running"] = json!(true),
+            "replacement-name" => replacement_final["Name"] = json!("/other"),
+            "replacement-image" => replacement_final["Image"] = json!("sha256:other"),
+            "old-health" => old_final["State"]["Health"]["Status"] = json!("unhealthy"),
+            "old-health-malformed" => old_final["State"]["Health"] = json!("healthy"),
+            "old-paused" => old_final["State"]["Paused"] = json!(true),
+            "old-restarting" => old_final["State"]["Restarting"] = json!(true),
+            "old-status" => old_final["State"]["Status"] = json!("paused"),
+            _ => unreachable!(),
+        }
+        fake.reinspection_overrides
+            .lock()
+            .expect("overrides")
+            .insert("old-id".into(), old_final);
+        fake.reinspection_overrides
+            .lock()
+            .expect("overrides")
+            .insert("replacement-id".into(), replacement_final);
+        let temp = tempfile::tempdir().expect("temp");
+        let service = service(&fake, store(&temp));
+        let mut state = MonitorState::default();
+        state.upgrades.insert(
+            "old-id".into(),
+            UpgradeState {
+                original_image_id: Some("sha256:old".into()),
+                target_image_id: Some("sha256:new".into()),
+                started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+                status: "in-progress".into(),
+                base_name: Some("app".into()),
+                replacement_id: Some("replacement-id".into()),
+                old_temp_name: Some(old_temp.into()),
+                replacement_temp_name: Some(new_temp.into()),
+            },
+        );
+
+        let _ = service.recover("stalled-upgrades", &mut state).await;
+        assert!(state.upgrades.contains_key("old-id"), "{drift}");
+        assert!(
+            requests(&fake)
+                .iter()
+                .all(|request| request.method != http::Method::DELETE),
+            "{drift}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unresolved_hold_notification_is_opt_in_and_once() {
+    let fake = FakeMutation::default();
+    let temp = tempfile::tempdir().expect("temp");
+    let settings = guerite_native::Settings::default();
+    let service =
+        EffectsService::from_transport(Arc::new(fake.clone()), "1.47", settings, store(&temp))
+            .expect("service");
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "legacy-id".into(),
+        UpgradeState {
+            status: "in-progress".into(),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            base_name: Some("legacy".into()),
+            ..UpgradeState::default()
+        },
+    );
+
+    let first = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("held once");
+    assert_eq!(first.len(), 1);
+    let second = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("held second");
+    assert_eq!(second, [] as [String; 0]);
+
+    let silent = guerite_effects::EffectsServiceOptions {
+        recovery_notify: false,
+        ..guerite_effects::EffectsServiceOptions::default()
+    };
+    state.upgrade_notified.clear();
+    let service = service.with_options(silent);
+    assert_eq!(
+        service
+            .recover("stalled-upgrades", &mut state)
+            .await
+            .expect("silent hold"),
+        [] as [String; 0]
+    );
+    assert!(!state.upgrade_notified.contains("legacy-id"));
+}
+
+#[tokio::test]
+async fn legacy_or_incomplete_evidence_never_enables_replacement_delete() {
+    for missing in ["replacement-id", "old-name", "new-name"] {
+        let fake = FakeMutation::default();
+        let temp = tempfile::tempdir().expect("temp");
+        let service = service(&fake, store(&temp));
+        let mut state = MonitorState::default();
+        let mut evidence = UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some("app-guerite-old-old-id".into()),
+            replacement_temp_name: Some("app-guerite-new-old-id".into()),
+        };
+        match missing {
+            "replacement-id" => evidence.replacement_id = None,
+            "old-name" => evidence.old_temp_name = None,
+            "new-name" => evidence.replacement_temp_name = None,
+            _ => unreachable!(),
+        }
+        state.upgrades.insert("old-id".into(), evidence);
+        let before = state.clone();
+
+        let result = service.recover("stalled-upgrades", &mut state).await;
+        assert!(result.is_err() || !state.upgrades.is_empty());
+        assert_eq!(state.upgrades, before.upgrades);
+        assert!(
+            requests(&fake)
+                .iter()
+                .all(|request| request.method != http::Method::DELETE)
+        );
+    }
+}
+
+#[tokio::test]
 async fn destructive_stalled_recovery_is_blocked_and_state_is_restored() {
     let fake = FakeMutation::default();
     let old_name = "app-guerite-old-12345678";
@@ -1038,6 +1351,17 @@ async fn destructive_stalled_recovery_is_blocked_and_state_is_restored() {
             }),
         );
     }
+    fake.reinspection_overrides
+        .lock()
+        .expect("overrides")
+        .insert(
+            "old-id".into(),
+            json!({
+                "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+                "Created": "2020-01-01T00:00:00Z", "Config": {"Labels": {}},
+                "State": {"Running": true, "Health": {"Status": "healthy"}}
+            }),
+        );
     let temp = tempfile::tempdir().expect("temp");
     let service = service(&fake, store(&temp));
     let mut state = MonitorState::default();
@@ -1049,6 +1373,9 @@ async fn destructive_stalled_recovery_is_blocked_and_state_is_restored() {
             started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
             status: "in-progress".into(),
             base_name: Some("app".into()),
+            replacement_id: Some("new-id".into()),
+            old_temp_name: Some(old_name.into()),
+            replacement_temp_name: Some(new_name.into()),
         },
     );
     state.restart_fail_count.insert("old-id".into(), 3);
@@ -1057,18 +1384,19 @@ async fn destructive_stalled_recovery_is_blocked_and_state_is_restored() {
         chrono::Utc::now() + chrono::Duration::hours(1),
     );
     let before = state.clone();
-    let error = service
+    let events = service
         .recover("stalled-upgrades", &mut state)
         .await
-        .expect_err("same-lineage delete remains blocked");
+        .expect("same-lineage delete remains fail-closed");
 
-    assert!(!error.recoverable);
     assert!(
-        error
-            .message
-            .contains("authoritative upgrade/backoff state retained")
+        events
+            .iter()
+            .any(|event| event.contains("fully proved recoverable replacement"))
     );
-    assert_eq!(state, before);
+    assert_eq!(state.upgrades, before.upgrades);
+    assert_eq!(state.restart_backoff, before.restart_backoff);
+    assert_eq!(state.restart_fail_count, before.restart_fail_count);
     assert!(
         requests(&fake)
             .iter()

@@ -197,11 +197,25 @@ fn python_monitor_loads_files_written_by_rust() {
             started_at: Some(parse_time("2031-05-06T07:08:09.456789+00:00")),
             status: "failed".into(),
             base_name: Some("rust-app".into()),
+            replacement_id: Some("rust-replacement".into()),
+            old_temp_name: Some("rust-app-guerite-old-rust-upg".into()),
+            replacement_temp_name: Some("rust-app-guerite-new-rust-upg".into()),
         },
     );
     assert!(store.save_all(&state).is_ok());
 
     let loaded = run_oracle("read", &state_file);
+    let rust_loaded = store.load().state;
+    assert_eq!(
+        rust_loaded.upgrades["rust-upgrade"]
+            .replacement_id
+            .as_deref(),
+        Some("rust-replacement")
+    );
+    let raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&store.paths().upgrades).expect("read upgrade JSON"))
+            .expect("parse upgrade JSON");
+    assert_eq!(raw["rust-upgrade"]["replacement_id"], "rust-replacement");
 
     assert_eq!(
         loaded["health_backoff"]["rust-health"],

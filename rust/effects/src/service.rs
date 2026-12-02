@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -708,6 +708,123 @@ impl EffectsService {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)]
+    async fn proven_replacement_cleanup(
+        &self,
+        state: &mut MonitorState,
+    ) -> Result<Vec<String>, EngineError> {
+        let now = self.clock.wall_now();
+        let stalled: Vec<String> = state
+            .stalled_upgrades(now, self.settings.upgrade_stall_timeout_seconds)
+            .into_iter()
+            .map(|item| item.container_id)
+            .collect();
+        let mut completed = Vec::new();
+        for container_id in stalled {
+            let Some(upgrade) = state.upgrades.get(&container_id).cloned() else {
+                continue;
+            };
+            if upgrade.status != "in-progress" {
+                continue;
+            }
+            let Some(replacement_id) = upgrade.replacement_id.as_deref() else {
+                continue;
+            };
+            let Some(old_temp_name) = upgrade.old_temp_name.as_deref() else {
+                continue;
+            };
+            let Some(replacement_temp_name) = upgrade.replacement_temp_name.as_deref() else {
+                continue;
+            };
+            let Some(base_name) = upgrade.base_name.as_deref() else {
+                continue;
+            };
+            let Some(original_image_id) = upgrade.original_image_id.as_deref() else {
+                continue;
+            };
+            let Some(target_image_id) = upgrade.target_image_id.as_deref() else {
+                continue;
+            };
+            if replacement_id == container_id {
+                continue;
+            }
+
+            let Ok(old_initial) = self.inspect_value(&container_id).await else {
+                continue;
+            };
+            let Ok(replacement_initial) = self.inspect_value(replacement_id).await else {
+                continue;
+            };
+            let old_name = old_initial
+                .get("Name")
+                .and_then(Value::as_str)
+                .map(|name| name.trim_start_matches('/'));
+            if old_initial.get("Id").and_then(Value::as_str) != Some(container_id.as_str())
+                || old_initial.get("Image").and_then(Value::as_str) != Some(original_image_id)
+                || (old_name != Some(old_temp_name) && old_name != Some(base_name))
+            {
+                continue;
+            }
+            if !replacement_stopped_exact(
+                &replacement_initial,
+                replacement_id,
+                replacement_temp_name,
+                target_image_id,
+            ) {
+                continue;
+            }
+
+            if old_name == Some(old_temp_name)
+                && self
+                    .engine
+                    .rename_container(&container_id, base_name)
+                    .await
+                    .is_err()
+            {
+                continue;
+            }
+            if self.engine.start_container(&container_id).await.is_err() {
+                continue;
+            }
+            let Ok(old_proven) = self.inspect_value(&container_id).await else {
+                continue;
+            };
+            if !old_healthy_canonical(&old_proven, &container_id, base_name, original_image_id) {
+                continue;
+            }
+            let Ok(replacement_final) = self.inspect_value(replacement_id).await else {
+                continue;
+            };
+            if !replacement_stopped_exact(
+                &replacement_final,
+                replacement_id,
+                replacement_temp_name,
+                target_image_id,
+            ) {
+                continue;
+            }
+            if self
+                .engine
+                .remove_container(replacement_id, false)
+                .await
+                .is_err()
+            {
+                continue;
+            }
+            state.upgrades.remove(&container_id);
+            state.clear_restart_state(&container_id, base_name);
+            self.store
+                .save_upgrades(state)
+                .map_err(|error| EngineError::fatal(format!("proven cleanup save: {error}")))?;
+            if self.options.recovery_notify {
+                completed.push(format!(
+                    "Removed stopped replacement {replacement_id} after restoring {base_name}"
+                ));
+            }
+        }
+        Ok(completed)
+    }
+
     async fn apply_recovery_operations(
         &self,
         operations: &[Operation],
@@ -899,6 +1016,7 @@ impl LifecycleService for EffectsService {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn recover(
         &self,
         phase: &str,
@@ -907,8 +1025,58 @@ impl LifecycleService for EffectsService {
         if state.upgrades.is_empty() {
             return Ok(Vec::new());
         }
+        let stalled_without_evidence = state
+            .stalled_upgrades(
+                self.clock.wall_now(),
+                self.settings.upgrade_stall_timeout_seconds,
+            )
+            .into_iter()
+            .filter(|item| {
+                state
+                    .upgrades
+                    .get(&item.container_id)
+                    .is_some_and(|upgrade| {
+                        upgrade.replacement_id.is_none()
+                            || upgrade.old_temp_name.is_none()
+                            || upgrade.replacement_temp_name.is_none()
+                    })
+            })
+            .map(|item| item.container_id)
+            .collect::<BTreeSet<_>>();
+        if !stalled_without_evidence.is_empty()
+            && stalled_without_evidence.len() == state.upgrades.len()
+        {
+            return Ok(notify_unresolved_holds(
+                state,
+                &stalled_without_evidence,
+                self.options.recovery_notify,
+            ));
+        }
+        let mut events = self.proven_replacement_cleanup(state).await?;
+        if state.upgrades.is_empty() {
+            return Ok(events);
+        }
+        let held_stalled = state
+            .stalled_upgrades(
+                self.clock.wall_now(),
+                self.settings.upgrade_stall_timeout_seconds,
+            )
+            .into_iter()
+            .map(|item| item.container_id)
+            .collect::<BTreeSet<_>>();
+        if !held_stalled.is_empty() && held_stalled.len() == state.upgrades.len() {
+            events.extend(notify_unresolved_holds(
+                state,
+                &held_stalled,
+                self.options.recovery_notify,
+            ));
+            return Ok(events);
+        }
         let (known, snapshot) = self.recovery_snapshot(state).await?;
         let mut planned_state = state.clone();
+        for id in stalled_without_evidence.iter().chain(held_stalled.iter()) {
+            planned_state.upgrades.remove(id);
+        }
         let mut recovery_engine = recovery::RecordingEngine::from_snapshot(&snapshot);
         let mut saves = recovery::NoopStateEffects;
         let options = RecoveryOptions {
@@ -944,17 +1112,51 @@ impl LifecycleService for EffectsService {
                 error.message
             )));
         }
+        for id in stalled_without_evidence.iter().chain(held_stalled.iter()) {
+            if let Some(upgrade) = state.upgrades.get(id).cloned() {
+                planned_state.upgrades.insert(id.clone(), upgrade);
+            }
+        }
         *state = planned_state;
+        let all_held = stalled_without_evidence
+            .iter()
+            .chain(held_stalled.iter())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        events.extend(notify_unresolved_holds(
+            state,
+            &all_held,
+            self.options.recovery_notify,
+        ));
         self.store
             .save_upgrades(state)
             .map_err(|save| EngineError::fatal(format!("recovery state save: {save}")))?;
-        Ok(result.events)
+        events.extend(result.events);
+        Ok(events)
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct RecoverySnapshot {
     pub(crate) containers: BTreeMap<String, guerite_recovery_effects::ContainerValue>,
+}
+
+fn notify_unresolved_holds(
+    state: &mut MonitorState,
+    ids: &BTreeSet<String>,
+    notify: bool,
+) -> Vec<String> {
+    if !notify {
+        return Vec::new();
+    }
+    ids.iter()
+        .filter(|id| state.upgrade_notified.insert((*id).clone()))
+        .map(|id| {
+            format!(
+                "Stalled upgrade for {id} lacks a fully proved recoverable replacement; retained for manual intervention"
+            )
+        })
+        .collect()
 }
 
 fn redact_hook_error(message: &str) -> String {
@@ -1018,6 +1220,72 @@ fn commit_recovery_identity(
     }
 }
 
+fn old_healthy_canonical(
+    value: &Value,
+    expected_id: &str,
+    expected_name: &str,
+    expected_image: &str,
+) -> bool {
+    let Some(state) = value.get("State").and_then(Value::as_object) else {
+        return false;
+    };
+    if value.get("Id").and_then(Value::as_str) != Some(expected_id)
+        || value.get("Image").and_then(Value::as_str) != Some(expected_image)
+        || value
+            .get("Name")
+            .and_then(Value::as_str)
+            .map(|name| name.trim_start_matches('/'))
+            != Some(expected_name)
+        || state.get("Running").and_then(Value::as_bool) != Some(true)
+        || state
+            .get("Status")
+            .and_then(Value::as_str)
+            .is_none_or(|status| !status.eq_ignore_ascii_case("running"))
+        || state.get("Paused").and_then(Value::as_bool) == Some(true)
+        || state.get("Restarting").and_then(Value::as_bool) == Some(true)
+    {
+        return false;
+    }
+    let Some(config) = value.get("Config").and_then(Value::as_object) else {
+        return false;
+    };
+    let healthcheck_configured = config
+        .get("Healthcheck")
+        .is_some_and(|healthcheck| !healthcheck.is_null());
+    state
+        .get("Health")
+        .map_or(!healthcheck_configured, |health| {
+            health
+                .as_object()
+                .and_then(|health| health.get("Status"))
+                .and_then(Value::as_str)
+                .is_some_and(|status| status.eq_ignore_ascii_case("healthy"))
+        })
+}
+
+fn replacement_stopped_exact(
+    value: &Value,
+    expected_id: &str,
+    expected_name: &str,
+    expected_image: &str,
+) -> bool {
+    let Some(state) = value.get("State").and_then(Value::as_object) else {
+        return false;
+    };
+    let status = state.get("Status").and_then(Value::as_str);
+    value.get("Id").and_then(Value::as_str) == Some(expected_id)
+        && value.get("Image").and_then(Value::as_str) == Some(expected_image)
+        && value
+            .get("Name")
+            .and_then(Value::as_str)
+            .map(|name| name.trim_start_matches('/'))
+            == Some(expected_name)
+        && state.get("Running").and_then(Value::as_bool) == Some(false)
+        && matches!(status, Some("created" | "exited"))
+        && state.get("Paused").and_then(Value::as_bool) != Some(true)
+        && state.get("Restarting").and_then(Value::as_bool) != Some(true)
+}
+
 fn validate_plan(operations: &[Operation]) -> Result<(), EngineError> {
     let mut renamed = std::collections::BTreeSet::new();
     let mut pruned = false;
@@ -1078,6 +1346,9 @@ fn apply_terminal_upgrade_effects(
                 }
                 .to_owned(),
                 base_name: Some(effect.base_name.clone()),
+                replacement_id: effect.replacement_id.clone(),
+                old_temp_name: effect.old_temp_name.clone(),
+                replacement_temp_name: effect.replacement_temp_name.clone(),
             },
         );
     }

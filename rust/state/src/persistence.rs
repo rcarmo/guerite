@@ -473,6 +473,18 @@ impl<F: FileOperations> StateStore<F> {
                             .filter(|value| !value.is_empty()),
                         base_name: state.base_name.as_deref().filter(|value| !value.is_empty()),
                         started_at: state.started_at.map(format_python_datetime),
+                        replacement_id: state
+                            .replacement_id
+                            .as_deref()
+                            .filter(|value| !value.is_empty()),
+                        old_temp_name: state
+                            .old_temp_name
+                            .as_deref()
+                            .filter(|value| !value.is_empty()),
+                        replacement_temp_name: state
+                            .replacement_temp_name
+                            .as_deref()
+                            .filter(|value| !value.is_empty()),
                     },
                 )
             })
@@ -649,6 +661,9 @@ fn parse_upgrade_state(fields: &Map<String, Value>) -> Option<UpgradeState> {
     let original_image_id = optional_string(fields.get("original_image_id"))?;
     let target_image_id = optional_string(fields.get("target_image_id"))?;
     let base_name = optional_string(fields.get("base_name"))?;
+    let replacement_id = optional_string(fields.get("replacement_id"))?;
+    let old_temp_name = optional_string(fields.get("old_temp_name"))?;
+    let replacement_temp_name = optional_string(fields.get("replacement_temp_name"))?;
     let started_at = match fields.get("started_at") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => None,
         Some(Value::String(value)) if value.is_empty() => None,
@@ -662,6 +677,9 @@ fn parse_upgrade_state(fields: &Map<String, Value>) -> Option<UpgradeState> {
         started_at,
         status,
         base_name,
+        replacement_id,
+        old_temp_name,
+        replacement_temp_name,
     })
 }
 
@@ -710,6 +728,12 @@ struct UpgradeFile<'a> {
     base_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     started_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    old_temp_name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replacement_temp_name: Option<&'a str>,
 }
 
 #[cfg(test)]
@@ -900,6 +924,7 @@ mod tests {
                 started_at: Some(now()),
                 status: "in-progress".into(),
                 base_name: Some("app".into()),
+                ..UpgradeState::default()
             },
         );
 

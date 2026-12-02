@@ -171,6 +171,7 @@ fn stalled_state() -> MonitorState {
             started_at: Some(now() - Duration::seconds(31)),
             status: "in-progress".into(),
             base_name: Some("app".into()),
+            ..guerite_state::UpgradeState::default()
         },
     );
     state

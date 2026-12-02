@@ -29,6 +29,11 @@ pub struct UpgradeState {
     pub started_at: Option<DateTime<Utc>>,
     pub status: String,
     pub base_name: Option<String>,
+    /// Durable evidence written only by the native migration after the replacement
+    /// container has been created. Python state readers ignore this optional field.
+    pub replacement_id: Option<String>,
+    pub old_temp_name: Option<String>,
+    pub replacement_temp_name: Option<String>,
 }
 
 impl Default for UpgradeState {
@@ -39,6 +44,9 @@ impl Default for UpgradeState {
             started_at: None,
             status: "unknown".to_owned(),
             base_name: None,
+            replacement_id: None,
+            old_temp_name: None,
+            replacement_temp_name: None,
         }
     }
 }

@@ -99,11 +99,26 @@ where
             }
             .to_owned(),
             base_name: Some(effect.base_name.clone()),
+            replacement_id: effect.replacement_id.clone(),
+            old_temp_name: effect.old_temp_name.clone(),
+            replacement_temp_name: effect.replacement_temp_name.clone(),
         };
         let mut state = self
             .state
             .lock()
             .map_err(|_| JournalError::new("state mutex poisoned"))?;
+        if let Some(previous) = state.upgrades.get(&self.container_id) {
+            let holds_replacement = previous.replacement_id.is_some();
+            if holds_replacement
+                && previous.status == "in-progress"
+                && (effect.replacement_id.is_none()
+                    || previous.base_name.as_deref() != Some(effect.base_name.as_str()))
+            {
+                return Err(JournalError::new(
+                    "refusing to overwrite unresolved replacement identity with a new operation",
+                ));
+            }
+        }
         let previous = state.upgrades.insert(self.container_id.clone(), value);
         if let Err(error) = self.store.save_upgrades(&state) {
             if let Some(previous) = previous {

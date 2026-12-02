@@ -68,6 +68,7 @@ struct EngineState {
     connect_attempts: usize,
     fail_connect_at: Option<usize>,
     journal_failures: VecDeque<guerite_lifecycle::UpgradeStatus>,
+    journal_fail_at: Option<usize>,
     journal_effects: Vec<UpgradeEffect>,
 }
 
@@ -88,6 +89,7 @@ impl FakeEngine {
                 connect_attempts: 0,
                 fail_connect_at: None,
                 journal_failures: VecDeque::new(),
+                journal_fail_at: None,
                 journal_effects: Vec::new(),
             })),
         }
@@ -122,6 +124,10 @@ impl FakeEngine {
             .expect("engine state")
             .journal_failures
             .push_back(status);
+    }
+
+    fn fail_journal_at(&self, call: usize) {
+        self.state.lock().expect("engine state").journal_fail_at = Some(call);
     }
 
     fn journal_effects(&self) -> Vec<UpgradeEffect> {
@@ -386,7 +392,11 @@ impl UpgradeJournal for RecordingJournal {
             .transcript
             .push(format!("journal:{:?}", effect.status));
         state.journal_effects.push(effect.clone());
-        let result = if state.journal_failures.front() == Some(&effect.status) {
+        let call = state.journal_effects.len();
+        let result = if state.journal_fail_at == Some(call)
+            || state.journal_failures.front() == Some(&effect.status)
+        {
+            state.journal_fail_at = None;
             state.journal_failures.pop_front();
             Err(JournalError::new("injected durability failure"))
         } else {
@@ -465,6 +475,36 @@ async fn durable_in_progress_precedes_hooks_and_failed_write_aborts_mutation() {
 }
 
 #[tokio::test]
+async fn replacement_checkpoint_failure_keeps_initial_durable_checkpoint() {
+    let engine = FakeEngine::new();
+    let clock = TestClock::default();
+    let health = FakeHealth {
+        outcome: HealthOutcome::Healthy,
+    };
+    let journals = RecordingJournalFactory {
+        state: engine.state.clone(),
+    };
+    engine.fail_journal_at(2);
+
+    let outcome = Lifecycle::new(&engine, &clock, &health)
+        .with_journal_factory(&journals)
+        .recreate(source_container(), options())
+        .await;
+
+    assert_eq!(outcome.failure_point, Some(FailurePoint::Journal));
+    let effects = engine.journal_effects();
+    assert_eq!(effects.len(), 3);
+    assert!(effects[0].replacement_id.is_none());
+    assert_eq!(effects[1].replacement_id.as_deref(), Some("new-id"));
+    assert!(
+        engine
+            .transcript()
+            .iter()
+            .all(|call| !call.starts_with("stop:"))
+    );
+}
+
+#[tokio::test]
 async fn missing_or_late_failing_journal_is_fail_closed() {
     let engine = FakeEngine::new();
     let clock = TestClock::default();
@@ -489,7 +529,7 @@ async fn missing_or_late_failing_journal_is_fail_closed() {
         .await;
     assert_eq!(failed_terminal.failure_point, Some(FailurePoint::Journal));
     assert_eq!(failed_terminal.status, OutcomeStatus::RollbackFailed);
-    assert_eq!(engine.journal_effects().len(), 2);
+    assert_eq!(engine.journal_effects().len(), 3);
     assert!(
         engine
             .transcript()
@@ -522,7 +562,25 @@ async fn successful_upgrade_persists_terminal_journal_after_last_effect() {
         transcript.last().map(String::as_str),
         Some("journal:Completed")
     );
-    assert_eq!(engine.journal_effects().len(), 2);
+    let effects = engine.journal_effects();
+    assert_eq!(effects.len(), 3);
+    assert_eq!(effects[1].replacement_id.as_deref(), Some("new-id"));
+    let second = transcript
+        .iter()
+        .position(|call| call == "journal:InProgress")
+        .expect("first journal");
+    let checkpoint = transcript
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| call.as_str() == "journal:InProgress")
+        .nth(1)
+        .map(|(index, _)| index)
+        .expect("replacement checkpoint");
+    let stop = transcript
+        .iter()
+        .position(|call| call.starts_with("stop:"))
+        .expect("stop");
+    assert!(second < checkpoint && checkpoint < stop);
 }
 
 #[tokio::test]
@@ -543,13 +601,52 @@ async fn state_bound_journal_writes_python_upgrade_file() {
         original_image_id: Some("sha256:old".into()),
         target_image_id: Some("sha256:new".into()),
         started_at: wall,
+        replacement_id: Some("new-id".into()),
+        old_temp_name: Some("app-guerite-old-old-id".into()),
+        replacement_temp_name: Some("app-guerite-new-old-id".into()),
     };
     let journal = UpgradeJournalFactory::for_upgrade(&factory, &effect).expect("bound journal");
     journal.persist(&effect).await.expect("durable write");
-    let raw = std::fs::read_to_string(paths.upgrades).expect("upgrade file");
+    let raw = std::fs::read_to_string(&paths.upgrades).expect("upgrade file");
     let parsed: serde_json::Value = serde_json::from_str(&raw).expect("JSON");
     assert_eq!(parsed["old-id"]["status"], "in-progress");
     assert_eq!(parsed["old-id"]["started_at"], "2023-11-14T22:15:23+00:00");
+    assert_eq!(parsed["old-id"]["replacement_id"], "new-id");
+    assert_eq!(parsed["old-id"]["old_temp_name"], "app-guerite-old-old-id");
+    assert_eq!(
+        parsed["old-id"]["replacement_temp_name"],
+        "app-guerite-new-old-id"
+    );
+    let mut overwrite = effect.clone();
+    overwrite.replacement_id = None;
+    overwrite.old_temp_name = None;
+    overwrite.replacement_temp_name = None;
+    let rejected = journal
+        .persist(&overwrite)
+        .await
+        .expect_err("evidence overwrite refused");
+    assert!(
+        rejected
+            .to_string()
+            .contains("unresolved replacement identity")
+    );
+    let retained = StateStore::new(paths.clone()).load().state;
+    assert_eq!(
+        retained.upgrades["old-id"].replacement_id.as_deref(),
+        Some("new-id")
+    );
+    overwrite = effect;
+    overwrite.base_name = "other".into();
+    journal
+        .persist(&overwrite)
+        .await
+        .expect_err("base identity drift refused");
+    assert_eq!(
+        StateStore::new(paths).load().state.upgrades["old-id"]
+            .base_name
+            .as_deref(),
+        Some("app")
+    );
     let _ = std::fs::remove_dir_all(directory);
 }
 

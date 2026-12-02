@@ -55,6 +55,12 @@ pub struct UpgradeEffect {
     pub original_image_id: Option<String>,
     pub target_image_id: Option<String>,
     pub started_at: guerite_state::DateTime<guerite_state::Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_temp_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_temp_name: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -169,6 +175,15 @@ impl<'a> Lifecycle<'a> {
                 original_image_id: source.image_id.clone(),
                 target_image_id: options.target_image_id.clone(),
                 started_at,
+                replacement_id: None,
+                old_temp_name: Some(format!(
+                    "{base_name}-guerite-old-{}",
+                    old_container_id.chars().take(8).collect::<String>()
+                )),
+                replacement_temp_name: Some(format!(
+                    "{base_name}-guerite-new-{}",
+                    old_container_id.chars().take(8).collect::<String>()
+                )),
             };
             let Some(factory) = self.journal_factory else {
                 return failed_before_mutation(
@@ -346,6 +361,24 @@ impl<'a> Lifecycle<'a> {
             }
         };
         state.new_id = Some(new_id.clone());
+        for effect in &mut upgrade_effects {
+            effect.replacement_id = Some(new_id.clone());
+        }
+        if let Some(error) = persist_effects(journal.as_deref(), &upgrade_effects).await {
+            return self
+                .finish_failure(
+                    FailurePoint::Journal,
+                    format!("could not persist replacement identity before old stop: {error}"),
+                    state,
+                    &source,
+                    options,
+                    warnings,
+                    hooks,
+                    upgrade_effects,
+                    journal.as_deref(),
+                )
+                .await;
+        }
 
         if let Err(error) = self
             .engine
