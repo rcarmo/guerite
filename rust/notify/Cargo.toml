@@ -1,0 +1,36 @@
+[package]
+name = "guerite-notify"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+description = "Notification routing, formatting, and delivery for the native Guerite migration"
+
+[lib]
+name = "guerite_notify"
+path = "src/lib.rs"
+
+[dependencies]
+log = "0.4.29"
+rustls = { version = "0.23.47", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-native-certs = "0.8.3"
+rustls-pemfile = "2.2.0"
+tokio = { version = "1.54.1", features = ["rt"] }
+url = "2.5.9"
+
+[dev-dependencies]
+serde_json = "1.0.145"
+tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_const_for_fn = "allow"
