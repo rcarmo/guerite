@@ -1,0 +1,519 @@
+use super::*;
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+
+#[derive(Clone, Debug)]
+struct FakeDocker {
+    summaries: Vec<guerite_docker::ContainerSummary>,
+    inspections: BTreeMap<String, Value>,
+    images: BTreeMap<String, Value>,
+    pulls: Arc<Mutex<Vec<String>>>,
+    removals: Arc<Mutex<Vec<String>>>,
+}
+
+impl FakeDocker {
+    fn one_container() -> Self {
+        let id = "sha256:container-raw";
+        let image_id = "sha256:image-old-raw";
+        Self {
+            summaries: vec![guerite_docker::ContainerSummary {
+                id: id.into(),
+                image: "repo/app:latest".into(),
+                image_id: image_id.into(),
+                names: vec!["/api".into()],
+                state: "running".into(),
+                status: "Up".into(),
+                labels: BTreeMap::from([("guerite.update".into(), "0 1 * * *".into())]),
+            }],
+            inspections: BTreeMap::from([(
+                id.into(),
+                serde_json::json!({
+                    "Id": id,
+                    "Name": "/api",
+                    "Image": image_id,
+                    "Config": {
+                        "Image": "repo/app:latest",
+                        "Labels": {"guerite.update": "0 1 * * *", "com.docker.compose.project": "stack"},
+                        "Healthcheck": {"Test": ["CMD", "true"]}
+                    },
+                    "HostConfig": {"Links": ["/db:database"]},
+                    "State": {
+                        "Running": true,
+                        "StartedAt": "2025-01-01T00:00:00Z",
+                        "Health": {"Status": "healthy"}
+                    },
+                    "Mounts": [],
+                    "NetworkSettings": {"Networks": {}}
+                }),
+            )]),
+            images: BTreeMap::from([
+                (
+                    image_id.into(),
+                    serde_json::json!({"Id": image_id, "RepoTags": ["repo/app:v1"]}),
+                ),
+                (
+                    "repo/app:latest".into(),
+                    serde_json::json!({"Id": "sha256:image-new-raw", "RepoTags": ["repo/app:v2"]}),
+                ),
+                (
+                    "repo@sha256:abc".into(),
+                    serde_json::json!({"Id": "sha256:abc", "RepoTags": []}),
+                ),
+            ]),
+            pulls: Arc::new(Mutex::new(Vec::new())),
+            removals: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+#[async_trait]
+impl DockerEffects for FakeDocker {
+    async fn list(&self, _label: &str) -> Result<Vec<guerite_docker::ContainerSummary>, String> {
+        Ok(self.summaries.clone())
+    }
+
+    async fn inspect_container(&self, id: &str) -> Result<Value, String> {
+        self.inspections
+            .get(id)
+            .cloned()
+            .ok_or_else(|| "missing".into())
+    }
+
+    async fn inspect_image(&self, image: &str) -> Result<Value, String> {
+        self.images
+            .get(image)
+            .cloned()
+            .ok_or_else(|| "missing".into())
+    }
+
+    async fn pull_image(&self, repository: &str, tag: &str) -> Result<(), String> {
+        self.pulls
+            .lock()
+            .expect("pull lock")
+            .push(format!("{repository}|{tag}"));
+        Ok(())
+    }
+
+    async fn remove_image(&self, image_id: &str) -> Result<(), String> {
+        self.removals
+            .lock()
+            .expect("removal lock")
+            .push(image_id.into());
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct FakeNotifications {
+    values: Arc<Mutex<Vec<Notification>>>,
+}
+
+#[async_trait]
+impl NotificationEffects for FakeNotifications {
+    async fn notify(&self, notification: &Notification) -> Result<(), String> {
+        self.values
+            .lock()
+            .expect("notification lock")
+            .push(notification.clone());
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct FakeState {
+    saves: Arc<Mutex<Vec<MonitorState>>>,
+}
+
+impl StateEffects for FakeState {
+    fn load(&self) -> LoadReport {
+        LoadReport {
+            state: MonitorState::default(),
+            issues: Vec::new(),
+        }
+    }
+
+    fn save(&self, state: &MonitorState) -> Result<(), String> {
+        self.saves.lock().expect("state lock").push(state.clone());
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct UnavailableState;
+
+impl StateEffects for UnavailableState {
+    fn load(&self) -> LoadReport {
+        LoadReport {
+            state: MonitorState::default(),
+            issues: Vec::new(),
+        }
+    }
+
+    fn save(&self, _state: &MonitorState) -> Result<(), String> {
+        Err("state disk unavailable".into())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct FakeLifecycle {
+    invocations: Arc<Mutex<Vec<LifecycleInvocation>>>,
+    prunes: Arc<Mutex<Vec<PruneRequest>>>,
+}
+
+#[async_trait]
+impl LifecycleService for FakeLifecycle {
+    async fn action(
+        &self,
+        invocation: LifecycleInvocation,
+        state: &mut MonitorState,
+    ) -> Result<ActionOutcome, EngineError> {
+        state.guerite_created.insert("new-id".into());
+        self.invocations
+            .lock()
+            .expect("lifecycle lock")
+            .push(invocation);
+        Ok(ActionOutcome::success())
+    }
+
+    async fn prune(
+        &self,
+        request: PruneRequest,
+        state: &mut MonitorState,
+    ) -> Result<PruneReport, EngineError> {
+        state.known_initialized = true;
+        self.prunes.lock().expect("prune lock").push(request);
+        Ok(PruneReport {
+            messages: vec!["Pruned images".into()],
+        })
+    }
+
+    async fn run_hook(&self, _request: HookRequest) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    async fn recover(
+        &self,
+        stage: &str,
+        snapshot: &mut MonitorState,
+    ) -> Result<Vec<String>, EngineError> {
+        snapshot.known_initialized = true;
+        Ok(vec![format!("recovered {stage}")])
+    }
+}
+
+fn settings(directory: &Path) -> Settings {
+    Settings {
+        state_file: directory.join("state.json").to_string_lossy().into_owned(),
+        ..Settings::default()
+    }
+}
+
+fn engine(
+    directory: &Path,
+) -> (
+    ProductionScanEngine,
+    FakeDocker,
+    FakeNotifications,
+    FakeState,
+    FakeLifecycle,
+) {
+    let production = ProductionSettings::new(settings(directory)).expect("settings");
+    let docker = FakeDocker::one_container();
+    let notifications = FakeNotifications::default();
+    let state = FakeState::default();
+    let lifecycle = FakeLifecycle::default();
+    (
+        ProductionScanEngine::from_parts(
+            production,
+            Arc::new(docker.clone()),
+            Arc::new(notifications.clone()),
+            Arc::new(state.clone()),
+            Arc::new(lifecycle.clone()),
+        ),
+        docker,
+        notifications,
+        state,
+        lifecycle,
+    )
+}
+
+#[tokio::test]
+async fn splits_image_references_like_docker_sdk() {
+    for (reference, repository, tag) in [
+        ("ubuntu", "ubuntu", "latest"),
+        ("ubuntu:22.04", "ubuntu", "22.04"),
+        (
+            "localhost:5000/team/app",
+            "localhost:5000/team/app",
+            "latest",
+        ),
+        (
+            "localhost:5000/team/app:dev",
+            "localhost:5000/team/app",
+            "dev",
+        ),
+        ("repo@sha256:abc", "repo", "sha256:abc"),
+        ("sha256:abc", "sha256", "abc"),
+        ("repo:", "repo", "latest"),
+        ("repo@", "repo", "latest"),
+    ] {
+        assert_eq!(
+            split_image_reference(reference),
+            (repository.into(), tag.into())
+        );
+    }
+    assert_eq!(
+        image_name_after_pull("repo", "sha256:abc"),
+        "repo@sha256:abc"
+    );
+    assert_eq!(image_name_after_pull("repo", "latest"), "repo:latest");
+}
+
+#[tokio::test]
+async fn maps_real_docker_shapes_and_preserves_raw_ids() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, _, _, _, _) = engine(directory.path());
+    let containers = engine.list_by_label("guerite.update").await.expect("list");
+
+    assert_eq!(containers.len(), 1);
+    let container = &containers[0];
+    assert_eq!(container.view.id, "sha256:container-raw");
+    assert_eq!(
+        container.view.image_id.as_deref(),
+        Some("sha256:image-old-raw")
+    );
+    assert_eq!(container.view.image_tags, ["repo/app:v1"]);
+    assert_eq!(
+        container.view.config_image.as_deref(),
+        Some("repo/app:latest")
+    );
+    assert_eq!(container.view.links, ["/db:database"]);
+    assert_eq!(container.view.health_status.as_deref(), Some("healthy"));
+    assert_eq!(
+        container.view.started_at.as_deref(),
+        Some("2025-01-01T00:00:00Z")
+    );
+    assert_eq!(container.view.running, Some(true));
+    assert!(container.has_healthcheck);
+}
+
+#[tokio::test]
+async fn background_state_save_failure_is_recoverable() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let production = ProductionSettings::new(settings(directory.path())).expect("settings");
+    let engine = ProductionScanEngine::from_parts(
+        production,
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(FakeNotifications::default()),
+        Arc::new(UnavailableState),
+        Arc::new(FakeLifecycle::default()),
+    );
+    let error = engine
+        .save(&MonitorState::default())
+        .await
+        .expect_err("save failure");
+    assert!(error.recoverable);
+    assert!(error.message.contains("state disk unavailable"));
+}
+
+#[tokio::test]
+async fn empty_healthcheck_is_not_a_healthcheck() {
+    let mut raw = FakeDocker::one_container()
+        .inspections
+        .values()
+        .next()
+        .expect("inspection")
+        .clone();
+    raw["Config"]["Healthcheck"] = serde_json::json!({});
+    let mapped = map_container_inspection(&raw).expect("map");
+    assert!(!mapped.lifecycle.has_healthcheck);
+}
+
+#[tokio::test]
+async fn composes_pull_compare_notify_state_and_lifecycle_delegation() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, docker, notifications, state, lifecycle) = engine(directory.path());
+    let container = engine.list_by_label("guerite.update").await.expect("list")[0].clone();
+    let pulled = engine
+        .pull_image("repo/app:latest")
+        .await
+        .expect("pull")
+        .expect("image pull");
+    assert_eq!(pulled.id, "sha256:image-new-raw");
+    assert!(guerite_native::monitor::needs_update(
+        container.view.image_id.as_deref(),
+        Some(&pulled.id)
+    ));
+
+    engine
+        .notify(Notification {
+            title: "Guerite on test".into(),
+            body: "Found new repo/app:latest image".into(),
+        })
+        .await
+        .expect("notify");
+    assert_eq!(
+        notifications.values.lock().expect("notifications")[0].body,
+        "Found new repo/app:latest image"
+    );
+
+    let monitor = MonitorState {
+        known_initialized: true,
+        ..MonitorState::default()
+    };
+    engine.save_state_snapshot(&monitor).expect("save snapshot");
+    assert_eq!(state.saves.lock().expect("saves").len(), 1);
+
+    let request = ActionRequest {
+        kind: ActionKind::Update,
+        notify: true,
+        container: container.clone(),
+        image_ref: "repo/app:latest".into(),
+        target_image_id: Some(pulled.id),
+        failure_action: Some("update".into()),
+        pre_update_hook: None,
+        post_update_hook: None,
+        pre_update_timeout: 60,
+        post_update_timeout: 60,
+    };
+    let mut authoritative = MonitorState::default();
+    let outcome = engine
+        .action(request, &mut authoritative)
+        .await
+        .expect("action");
+    assert!(outcome.succeeded);
+    assert!(authoritative.guerite_created.contains("new-id"));
+    let invocation = lifecycle
+        .invocations
+        .lock()
+        .expect("lifecycle invocations")
+        .clone();
+    assert_eq!(invocation[0].inspection.id, "sha256:container-raw");
+    assert_eq!(
+        docker.pulls.lock().expect("pulls").as_slice(),
+        ["repo/app|latest"]
+    );
+
+    engine
+        .remove_old_image("api", Some("sha256:image-old-raw"), "sha256:image-new-raw")
+        .await
+        .expect("remove old");
+    assert_eq!(
+        docker.removals.lock().expect("removals").as_slice(),
+        ["sha256:image-old-raw"]
+    );
+}
+
+#[tokio::test]
+async fn pull_inspection_failure_is_recoverable_and_does_not_lose_pull_identity() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, docker, _, _, _) = engine(directory.path());
+    let pulled = engine
+        .pull_image("registry.invalid:5000/team/app")
+        .await
+        .expect("pull fallback");
+    assert_eq!(pulled, None);
+    assert_eq!(
+        docker.pulls.lock().expect("pulls").as_slice(),
+        ["registry.invalid:5000/team/app|latest"]
+    );
+}
+
+#[tokio::test]
+async fn prune_default_fails_closed() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let production = ProductionSettings::new(settings(directory.path())).expect("settings");
+    let engine = ProductionScanEngine::from_parts(
+        production,
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(FakeNotifications::default()),
+        Arc::new(FakeState::default()),
+        Arc::new(UnavailableLifecycle),
+    );
+    let error = engine
+        .prune(PruneRequest { notify: true }, &mut MonitorState::default())
+        .await
+        .expect_err("prune must fail closed");
+    assert!(!error.recoverable);
+    assert!(error.message.contains("refusing a no-op prune"));
+}
+
+#[tokio::test]
+async fn prune_delegates_and_authoritative_save_is_wired() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, _, _, _, lifecycle) = engine(directory.path());
+
+    let prune = engine
+        .prune(PruneRequest { notify: true }, &mut MonitorState::default())
+        .await
+        .expect("prune");
+    assert_eq!(prune.messages, ["Pruned images"]);
+    assert_eq!(
+        lifecycle.prunes.lock().expect("prunes")[0],
+        PruneRequest { notify: true }
+    );
+    let mut authoritative = MonitorState::default();
+    let recovery = engine
+        .recover("stalled-upgrades", &mut authoritative)
+        .await
+        .expect("mock recovery");
+    assert_eq!(recovery, ["recovered stalled-upgrades"]);
+    assert!(authoritative.known_initialized);
+    engine
+        .save(&MonitorState::default())
+        .await
+        .expect("authoritative state save");
+}
+
+#[test]
+fn native_state_adapter_saves_and_loads_a_single_snapshot() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let production = ProductionSettings::new(settings(directory.path())).expect("settings");
+    let native_state = NativeStateEffects {
+        store: StateStore::new(production.paths.state.clone()),
+        last_saved: Arc::new(Mutex::new(None)),
+    };
+    let engine = ProductionScanEngine::from_parts(
+        production,
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(FakeNotifications::default()),
+        Arc::new(native_state),
+        Arc::new(FakeLifecycle::default()),
+    );
+    let snapshot = MonitorState {
+        known_initialized: true,
+        known_container_ids: BTreeSet::from(["sha256:container-raw".into()]),
+        ..MonitorState::default()
+    };
+
+    engine
+        .save_state_snapshot(&snapshot)
+        .expect("save snapshot");
+    let loaded = engine.load_state_snapshot();
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    assert_eq!(
+        loaded.state.known_container_ids,
+        snapshot.known_container_ids
+    );
+    for (_, path) in engine.paths().state.ordered() {
+        assert!(path.is_file(), "missing {}", path.display());
+    }
+    std::fs::remove_file(&engine.paths().state.known_containers).expect("remove known");
+    engine
+        .save_state_snapshot(&snapshot)
+        .expect("unchanged save skipped");
+    assert!(
+        !engine.paths().state.known_containers.exists(),
+        "unchanged snapshot must not rewrite state files"
+    );
+}
+
+#[test]
+fn validates_persistent_paths_without_touching_live_files() {
+    assert!(ProductionPaths::validate("relative/state.json").is_err());
+    assert!(ProductionPaths::validate("/").is_err());
+    let directory = tempfile::tempdir().expect("tempdir");
+    let paths =
+        ProductionPaths::validate(directory.path().join("state.json")).expect("absolute path");
+    assert!(paths.state.health_backoff.is_absolute());
+}

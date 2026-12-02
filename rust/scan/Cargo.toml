@@ -1,0 +1,21 @@
+[package]
+name = "guerite-scan"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[dependencies]
+async-trait = "0.1.92"
+chrono = "0.4.45"
+guerite-native = { version = "0.1.0", path = "../native" }
+guerite-schedule = { version = "0.1.0", path = "../schedule" }
+guerite-state = { version = "0.1.0", path = "../state" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
