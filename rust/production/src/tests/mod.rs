@@ -387,6 +387,49 @@ async fn empty_healthcheck_is_not_a_healthcheck() {
 }
 
 #[tokio::test]
+async fn each_scan_requires_its_own_inspection_before_dispatching_an_action() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, _, _, _, lifecycle) = engine(directory.path());
+    let previous = engine.for_scan();
+    let container = previous
+        .list_by_label("guerite.update")
+        .await
+        .expect("list")[0]
+        .clone();
+    drop(previous);
+    let request = ActionRequest {
+        kind: ActionKind::Restart,
+        container,
+        image_ref: "repo/app:latest".into(),
+        target_image_id: None,
+        failure_action: None,
+        pre_update_hook: None,
+        post_update_hook: None,
+        pre_update_timeout: 60,
+        post_update_timeout: 60,
+        notify: false,
+    };
+    let next = engine.for_scan();
+    let mut state = MonitorState::default();
+    let rejected = next
+        .action(request.clone(), &mut state)
+        .await
+        .expect_err("a previous scan must not authorise an action");
+    assert!(rejected.message.contains("no inspected lifecycle snapshot"));
+    assert_eq!(lifecycle.invocations.lock().expect("invocations").len(), 0);
+    next.list_by_label("guerite.update")
+        .await
+        .expect("scan again");
+    assert!(
+        next.action(request, &mut state)
+            .await
+            .expect("current inspection")
+            .succeeded
+    );
+    assert_eq!(lifecycle.invocations.lock().expect("invocations").len(), 1);
+}
+
+#[tokio::test]
 async fn composes_pull_compare_notify_state_and_lifecycle_delegation() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (engine, docker, notifications, state, lifecycle) = engine(directory.path());

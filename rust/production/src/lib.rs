@@ -598,6 +598,15 @@ impl ProductionScanEngine {
         }
     }
 
+    /// Use the same effects and state services, with an inspection cache for one scan.
+    #[must_use]
+    pub fn for_scan(&self) -> Self {
+        Self {
+            inspections: Arc::default(),
+            ..self.clone()
+        }
+    }
+
     #[must_use]
     pub const fn settings(&self) -> &ProductionSettings {
         &self.settings

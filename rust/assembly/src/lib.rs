@@ -82,8 +82,9 @@ impl Scanner for ProductionScanner {
             return Err(RuntimeError::ScanCancelled);
         }
         let cancellation = request.cancellation.clone();
+        let scan_engine = self.engine.for_scan();
         let report = Scan::new(
-            self.engine.as_ref(),
+            &scan_engine,
             &self.settings,
             &mut state.scan,
             now,
@@ -99,6 +100,7 @@ impl Scanner for ProductionScanner {
                 RuntimeError::Scan(error.message)
             }
         })?;
+        drop(scan_engine);
         if self
             .expected_started
             .compare_exchange(
