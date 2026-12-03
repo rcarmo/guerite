@@ -392,28 +392,19 @@ async fn run_once(
         webhook,
         pushover,
         state_file,
-        r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#,
+        Some(r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#),
         "restart",
     )
     .await;
 }
 
-async fn run_once_with_expected_config(
+async fn run_once_unset_config(
     docker: &FakeDocker,
     webhook: &WebhookSink,
     pushover: Option<&PushoverSink>,
     state_file: &std::path::Path,
-    expected_config: &str,
 ) {
-    run_once_with_notifications(
-        docker,
-        webhook,
-        pushover,
-        state_file,
-        expected_config,
-        "restart",
-    )
-    .await;
+    run_once_with_notifications(docker, webhook, pushover, state_file, None, "restart").await;
 }
 
 async fn run_once_with_notifications(
@@ -421,7 +412,7 @@ async fn run_once_with_notifications(
     webhook: &WebhookSink,
     pushover: Option<&PushoverSink>,
     state_file: &std::path::Path,
-    expected_config: &str,
+    expected_config: Option<&str>,
     notifications: &str,
 ) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_guerite"));
@@ -453,10 +444,12 @@ async fn run_once_with_notifications(
                 ),
             );
     }
-    command
-        .env("GUERITE_EXPECTED_CONTAINERS", expected_config)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    if let Some(expected_config) = expected_config {
+        command.env("GUERITE_EXPECTED_CONTAINERS", expected_config);
+    } else {
+        command.env_remove("GUERITE_EXPECTED_CONTAINERS");
+    }
+    command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = command.spawn().expect("spawn native Guerite");
     match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
         Ok(status) => assert!(status.expect("wait for native Guerite").success()),
@@ -469,21 +462,35 @@ async fn run_once_with_notifications(
 }
 
 #[tokio::test]
-async fn expected_notify_label_alerts_without_engine_mutation() {
+async fn expected_notify_label_is_discovered_when_env_unset_without_mutation() {
     let docker = FakeDocker::start_with_expected_label(Some("guerite.expected.notify")).await;
     let webhook = WebhookSink::start().await;
     let temporary = tempfile::tempdir().expect("temporary state directory");
     let state_file = temporary.path().join("guerite.json");
 
-    run_once_with_expected_config(
-        &docker,
-        &webhook,
-        None,
-        &state_file,
-        r#"{"grace_seconds":0}"#,
-    )
-    .await;
+    run_once_unset_config(&docker, &webhook, None, &state_file).await;
 
+    assert_eq!(webhook.messages(), [] as [Value; 0]);
+    assert!(
+        docker
+            .requests()
+            .iter()
+            .all(|request| request.starts_with("GET "))
+    );
+    let journal: Value = serde_json::from_slice(
+        &std::fs::read(temporary.path().join("guerite_expected.json"))
+            .expect("label enrollment sidecar"),
+    )
+    .expect("label enrollment journal");
+    assert_eq!(journal["targets"]["memento"]["label_notify"], true);
+    let mut aged = journal;
+    aged["targets"]["memento"]["outage_started_at"] = serde_json::json!(0);
+    std::fs::write(
+        temporary.path().join("guerite_expected.json"),
+        serde_json::to_vec(&aged).expect("serialize aged journal"),
+    )
+    .expect("age expected outage");
+    run_once_unset_config(&docker, &webhook, None, &state_file).await;
     let messages = webhook.messages();
     assert_eq!(messages.len(), 1);
     assert_eq!(
@@ -499,30 +506,62 @@ async fn expected_notify_label_alerts_without_engine_mutation() {
 }
 
 #[tokio::test]
-async fn expected_restart_label_starts_without_notification() {
+async fn expected_restart_label_is_discovered_when_env_unset_without_early_start() {
     let docker = FakeDocker::start_with_expected_label(Some("guerite.expected.restart")).await;
     let webhook = WebhookSink::start().await;
     let temporary = tempfile::tempdir().expect("temporary state directory");
     let state_file = temporary.path().join("guerite.json");
 
-    run_once_with_expected_config(
-        &docker,
-        &webhook,
-        None,
-        &state_file,
-        r#"{"grace_seconds":0}"#,
-    )
-    .await;
+    run_once_unset_config(&docker, &webhook, None, &state_file).await;
 
     assert_eq!(webhook.messages(), [] as [Value; 0]);
     let requests = docker.requests();
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
+    let journal: Value = serde_json::from_slice(
+        &std::fs::read(temporary.path().join("guerite_expected.json"))
+            .expect("label enrollment sidecar"),
+    )
+    .expect("label enrollment journal");
+    assert_eq!(journal["targets"]["memento"]["label_restart"], true);
+    let mut aged = journal;
+    aged["targets"]["memento"]["outage_started_at"] = serde_json::json!(0);
+    std::fs::write(
+        temporary.path().join("guerite_expected.json"),
+        serde_json::to_vec(&aged).expect("serialize aged journal"),
+    )
+    .expect("age expected outage");
+    run_once_unset_config(&docker, &webhook, None, &state_file).await;
+    assert_eq!(webhook.messages(), [] as [Value; 0]);
     assert_eq!(
-        requests
+        docker
+            .requests()
             .iter()
             .filter(|request| request.ends_with("POST /v1.47/containers/memento-123/start"))
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn unset_config_unlabeled_discovery_has_no_expected_effects_or_sidecar() {
+    let docker = FakeDocker::start().await;
+    let webhook = WebhookSink::start().await;
+    let temporary = tempfile::tempdir().expect("temporary state directory");
+    let state_file = temporary.path().join("guerite.json");
+
+    run_once_unset_config(&docker, &webhook, None, &state_file).await;
+
+    assert_eq!(webhook.messages(), [] as [Value; 0]);
+    assert!(!temporary.path().join("guerite_expected.json").exists());
+    let requests = docker.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.contains("/containers/json") && request.contains("all=true"))
+            .count(),
+        1
+    );
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
 }
 
 #[tokio::test]
@@ -553,7 +592,7 @@ async fn failed_expected_webhook_remains_pending_and_retries_after_process_resta
         &webhook,
         Some(&pushover),
         &state_file,
-        r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#,
+        Some(r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#),
         "update",
     )
     .await;

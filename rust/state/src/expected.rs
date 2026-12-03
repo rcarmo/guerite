@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::atomic_write_json;
+use crate::persistence::{StatePaths, atomic_write_json};
 
 pub const EXPECTED_STATE_VERSION: u32 = 1;
 
@@ -125,6 +125,15 @@ pub struct ExpectedNotice {
     pub body: String,
 }
 
+impl ExpectedJournal {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.targets.is_empty()
+            && self.pending_notifications.is_empty()
+            && self.notification_progress.is_empty()
+    }
+}
+
 impl Default for ExpectedJournal {
     fn default() -> Self {
         Self {
@@ -151,27 +160,24 @@ impl ExpectedStateStore {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::InvalidInput, "state path is not UTF-8")
             })?;
-        let stem = file_name.strip_suffix(".json").ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "expected-container state requires a primary .json state file",
-            )
-        })?;
-        if stem.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "state filename has no stem",
-            ));
-        }
+        let sidecar_name = match file_name.strip_suffix(".json") {
+            Some("") => ".json_expected.json".to_owned(),
+            Some(stem) => format!("{stem}_expected.json"),
+            None => format!("{file_name}_expected.json"),
+        };
         let path = primary
             .parent()
             .unwrap_or_else(|| Path::new("."))
-            .join(format!("{stem}_expected.json"));
-        let peers = vec![
-            primary.to_owned(),
-            primary.with_file_name(format!("{stem}_known.json")),
-            primary.with_file_name(format!("{stem}_upgrade.json")),
-        ];
+            .join(sidecar_name);
+        let primary_text = primary.to_str().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "state path is not UTF-8")
+        })?;
+        let state_paths = StatePaths::from_primary(primary_text);
+        let peers = state_paths
+            .ordered()
+            .into_iter()
+            .map(|(_, path)| path.to_owned())
+            .collect();
         Ok(Self { path, peers })
     }
 
@@ -264,7 +270,30 @@ mod tests {
             store.path(),
             Path::new("/tmp/project.json/guerite_expected.json")
         );
-        assert!(ExpectedStateStore::from_primary("/tmp/state").is_err());
+        assert_eq!(
+            ExpectedStateStore::from_primary("/tmp/.json")
+                .expect("hidden json-named primary remains supported")
+                .path(),
+            Path::new("/tmp/.json_expected.json")
+        );
+        assert_eq!(
+            ExpectedStateStore::from_primary("/tmp/state")
+                .expect("non-json primary remains supported")
+                .path(),
+            Path::new("/tmp/state_expected.json")
+        );
+        assert_eq!(
+            ExpectedStateStore::from_primary("/tmp/state.json.backup")
+                .expect("non-final json marker remains supported")
+                .path(),
+            Path::new("/tmp/state.json.backup_expected.json")
+        );
+        assert_eq!(
+            ExpectedStateStore::from_primary("/tmp/guerite.backup.json.copy.json")
+                .expect("repeated json path remains supported")
+                .path(),
+            Path::new("/tmp/guerite.backup.json.copy_expected.json")
+        );
     }
 
     #[test]
@@ -275,6 +304,18 @@ mod tests {
         assert_eq!(store.load().expect("missing"), ExpectedJournal::default());
         fs::write(store.path(), b"{not-json").expect("malformed");
         assert!(store.load().is_err());
+    }
+
+    #[test]
+    fn unsupported_sidecar_version_fails_without_rewrite() {
+        let directory = tempfile::tempdir().expect("temp");
+        let store =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("store");
+        let original = br#"{"version":999,"targets":{}}"#;
+        fs::write(store.path(), original).expect("unsupported sidecar");
+        let error = store.load().expect_err("unsupported version");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(store.path()).expect("unchanged sidecar"), original);
     }
 
     #[cfg(unix)]

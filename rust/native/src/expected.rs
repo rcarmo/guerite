@@ -55,6 +55,19 @@ impl std::fmt::Display for ExpectedConfigurationError {
 
 impl std::error::Error for ExpectedConfigurationError {}
 
+impl Default for ExpectedContainersConfig {
+    fn default() -> Self {
+        Self {
+            poll_seconds: default_poll_seconds(),
+            grace_seconds: default_grace_seconds(),
+            start_timeout_seconds: default_start_timeout_seconds(),
+            start_backoff_seconds: default_start_backoff_seconds(),
+            start_attempt_limit: default_start_attempt_limit(),
+            targets: Vec::new(),
+        }
+    }
+}
+
 impl ExpectedContainersConfig {
     pub fn parse(raw: &str) -> Result<Self, ExpectedConfigurationError> {
         if raw.len() > 65_536 {
@@ -71,10 +84,10 @@ impl ExpectedContainersConfig {
 
     pub fn from_optional(raw: Option<&str>) -> Result<Option<Self>, ExpectedConfigurationError> {
         let Some(raw) = raw.map(crate::python_strip) else {
-            return Ok(None);
+            return Ok(Some(Self::default()));
         };
         if raw.is_empty() {
-            return Ok(None);
+            return Ok(Some(Self::default()));
         }
         Self::parse(raw).map(Some)
     }
@@ -188,11 +201,14 @@ mod tests {
     }
 
     #[test]
-    fn blank_or_absent_config_is_disabled() {
-        assert_eq!(ExpectedContainersConfig::from_optional(None), Ok(None));
+    fn blank_or_absent_config_uses_label_discovery_defaults() {
+        assert_eq!(
+            ExpectedContainersConfig::from_optional(None),
+            Ok(Some(ExpectedContainersConfig::default()))
+        );
         assert_eq!(
             ExpectedContainersConfig::from_optional(Some("  \n")),
-            Ok(None)
+            Ok(Some(ExpectedContainersConfig::default()))
         );
     }
 

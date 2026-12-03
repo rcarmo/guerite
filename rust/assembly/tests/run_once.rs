@@ -136,6 +136,7 @@ impl Drop for FakeDocker {
 
 fn fixture_json(
     path: &str,
+    all_containers: bool,
     list_requests: &Arc<AtomicUsize>,
     mode: FixtureMode,
 ) -> Option<serde_json::Value> {
@@ -155,6 +156,9 @@ fn fixture_json(
             "MinAPIVersion": "1.24", "Os": "linux", "Arch": "amd64"
         })
     } else if path.ends_with("/containers/json") {
+        if all_containers {
+            return Some(serde_json::json!([]));
+        }
         let request_number = list_requests.fetch_add(1, Ordering::AcqRel);
         // Four label-filtered discovery lists constitute one native scan. Empty recovery
         // stages do not make Docker list calls.
@@ -242,7 +246,11 @@ fn handle(
     );
     transcript.lock().expect("transcript").push(observed);
     request_notify.notify_waiters();
-    let Some(body) = fixture_json(&path, list_requests, mode) else {
+    let all_containers = request
+        .uri()
+        .query()
+        .is_some_and(|query| query.split('&').any(|item| item == "all=true"));
+    let Some(body) = fixture_json(&path, all_containers, list_requests, mode) else {
         let (status, body) = if path.contains("/events") {
             (StatusCode::OK, Bytes::new())
         } else {
@@ -294,7 +302,14 @@ fn spawn_binary(
 fn list_count(requests: &[String]) -> usize {
     requests
         .iter()
-        .filter(|request| request.contains("/containers/json"))
+        .filter(|request| request.contains("/containers/json") && !request.contains("all=true"))
+        .count()
+}
+
+fn expected_list_count(requests: &[String]) -> usize {
+    requests
+        .iter()
+        .filter(|request| request.contains("/containers/json") && request.contains("all=true"))
         .count()
 }
 
@@ -677,8 +692,17 @@ async fn native_binary_runs_one_private_docker_cycle_and_shuts_down() {
     );
     assert!(temporary.path().join("guerite_known.json").is_file());
     assert!(temporary.path().join("guerite_upgrade.json").is_file());
+    assert!(
+        !temporary.path().join("guerite_expected.json").exists(),
+        "unlabeled discovery must not create an empty expected sidecar"
+    );
     let transcript = docker.transcript.lock().expect("transcript").clone();
     assert!(transcript.iter().any(|entry| entry.ends_with("/version")));
+    assert_eq!(
+        expected_list_count(&transcript),
+        1,
+        "run-once must perform one expected-label discovery read"
+    );
     assert!(
         transcript
             .iter()

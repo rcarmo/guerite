@@ -279,9 +279,11 @@ impl RuntimeState for AssemblyState {
         }
         if let Some(expected_store) = &self.expected_store {
             let state = self.state.lock().await;
-            expected_store
-                .save(&state.expected)
-                .map_err(|error| RuntimeError::Scan(error.to_string()))?;
+            if !state.expected.is_empty() {
+                expected_store
+                    .save(&state.expected)
+                    .map_err(|error| RuntimeError::Scan(error.to_string()))?;
+            }
         }
         Ok(())
     }

@@ -191,14 +191,8 @@ pub fn validate_configuration(settings: &Settings) -> Result<(), RuntimeError> {
     ) {
         return Err(RuntimeError::ExpectedConfiguration(error.to_string()));
     }
-    if settings
-        .expected_containers
-        .as_deref()
-        .is_some_and(|raw| !raw.trim().is_empty())
-    {
-        guerite_state::ExpectedStateStore::from_primary(&settings.state_file)
-            .map_err(|error| RuntimeError::ExpectedConfiguration(error.to_string()))?;
-    }
+    guerite_state::ExpectedStateStore::from_primary(&settings.state_file)
+        .map_err(|error| RuntimeError::ExpectedConfiguration(error.to_string()))?;
     if settings.http_api_enabled {
         u16::try_from(settings.http_api_port)
             .map_err(|_| RuntimeError::HttpPort(settings.http_api_port))?;

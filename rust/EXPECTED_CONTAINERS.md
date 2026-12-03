@@ -1,9 +1,11 @@
 # Expected-container monitoring and optional recovery
 
-Issue #9 is opt-in through one JSON environment value. If `GUERITE_EXPECTED_CONTAINERS` is absent or
-blank, Guerite performs no additional Docker reads, polling, state writes, notifications, or
-mutations. Set it to `{}` to enable label-only monitoring with the defaults below, without listing
-an exact target in JSON.
+Issue #9 discovers existing `guerite.expected.*` labels by default. If
+`GUERITE_EXPECTED_CONTAINERS` is absent or blank, Guerite uses the exact `{}` defaults and performs
+one bounded expected-only list on startup (including run-once), then polls at the configured
+60-second cadence in continuous mode. The JSON value remains optional for policy overrides and
+exact-name targets that may be missing from Docker's inventory. An absent or blank value does not
+create an empty sidecar, notify, or mutate an unlabeled installation.
 
 ```bash
 export GUERITE_EXPECTED_CONTAINERS='{
@@ -38,8 +40,7 @@ labels:
 
 A present `guerite.expected.notify` controls alert/recovery notification, and a present
 `guerite.expected.restart` controls start-only recovery. Missing action labels mean that action is
-off for a label-enrolled target. The values use Guerite's standard boolean spellings. Enabling
-label discovery still requires `GUERITE_EXPECTED_CONTAINERS={}` (or another valid JSON object).
+off for a label-enrolled target. The values use Guerite's standard boolean spellings. No explicit JSON value is required for label discovery; an absent or blank value uses `{}`.
 Live labels, including explicit `false`, override JSON policy for the corresponding action. JSON
 exact-name policies remain the fallback for explicitly configured targets. A missing live restart
 label on a persisted label-only target does **not** retain Start authority; only a fresh explicit
@@ -98,12 +99,14 @@ malformed JSON, unknown field, or unsupported version fails closed before Docker
 Alert/recovery/failure notices are durably queued before the notifier is called. If enqueue succeeds,
 a crash before sink acceptance leaves the FIFO notice available for retry. A configured sink
 HTTP/protocol failure leaves that notice queued and is logged without stopping the expected monitor.
-After a successful fanout, the item is removed only by a second atomic save. A crash after remote
-acceptance and before that save, or a partial fanout followed by a retry, can deliver duplicates.
+Accepted or disabled sinks are acknowledged durably and independently. A failed sink is retried
+without redelivering an already acknowledged peer, then the item is removed after the final sink
+acknowledgement. A crash after remote acceptance and before its atomic acknowledgement save can
+still duplicate that sink.
 The implementation cannot promise exactly-once remote notification, but ordinary process restarts
 and duplicate reconciliations do not create multiple local claims for one outage.
 
-`--check` parses and validates this JSON and its sidecar derivation but performs no Docker I/O.
+`--check` parses and validates this JSON and its sidecar derivation but opens no sidecar and performs no Docker I/O.
 Run-once performs one ordinary cycle and one expected reconciliation. Continuous operation uses a
 separate expected-only monotonic poll deadline; it does not invoke `Scan::run_once`, advance normal
 scan metrics/schedules, or bring update/restart/prune work forward.
