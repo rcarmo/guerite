@@ -682,17 +682,7 @@ fn persist_expected_notice(
     entry: &ExpectedTargetState,
     notice: ExpectedNotice,
 ) -> Result<(), ProductionError> {
-    journal.targets.insert(name.to_owned(), entry.clone());
-    if !journal
-        .pending_notifications
-        .iter()
-        .any(|pending| pending.id == notice.id)
-    {
-        journal.pending_notifications.push(notice);
-    }
-    store
-        .save(journal)
-        .map_err(|error| expected_save_error(&error))
+    persist_expected_update(store, journal, name, entry, Some(notice))
 }
 
 fn persist_expected_target(
@@ -701,10 +691,33 @@ fn persist_expected_target(
     name: &str,
     entry: &ExpectedTargetState,
 ) -> Result<(), ProductionError> {
-    journal.targets.insert(name.to_owned(), entry.clone());
+    persist_expected_update(store, journal, name, entry, None)
+}
+
+fn persist_expected_update(
+    store: &ExpectedStateStore,
+    journal: &mut ExpectedJournal,
+    name: &str,
+    entry: &ExpectedTargetState,
+    notice: Option<ExpectedNotice>,
+) -> Result<(), ProductionError> {
+    let mut next = journal.clone();
+    next.targets.insert(name.to_owned(), entry.clone());
+    if let Some(notice) = notice
+        && !next
+            .pending_notifications
+            .iter()
+            .any(|pending| pending.id == notice.id)
+    {
+        next.pending_notifications.push(notice);
+    }
+    // Shutdown also saves the in-memory journal. Never expose a claim or Start
+    // attempt that did not make it through the initial durable save.
     store
-        .save(journal)
-        .map_err(|error| expected_save_error(&error))
+        .save(&next)
+        .map_err(|error| expected_save_error(&error))?;
+    *journal = next;
+    Ok(())
 }
 
 fn update_label_enrollment(entry: &mut ExpectedTargetState, observed: &ObservedTarget) {
@@ -799,6 +812,11 @@ fn decode_expected_inspection(
         .and_then(Value::as_object)
         .ok_or_else(|| "inspect missing Config object".to_owned())?;
     let labels = decode_expected_labels(config)?;
+    for key in [EXPECTED_NOTIFY_LABEL, EXPECTED_RESTART_LABEL] {
+        if labels.contains_key(key) && guerite_native::monitor::label_bool(&labels, key).is_none() {
+            return Err(format!("inspect label {key} is not a recognised boolean"));
+        }
+    }
     let id = root
         .get("Id")
         .and_then(Value::as_str)
@@ -1220,6 +1238,12 @@ mod tests {
             "State": {"Running": false, "Paused": false, "Restarting": false, "Status": "exited"}
         });
         assert!(decode_expected_inspection(&raw, "memento").is_err());
+        for label in [EXPECTED_NOTIFY_LABEL, EXPECTED_RESTART_LABEL] {
+            let mut raw = labelled_inspection("true", "true");
+            raw["Config"]["Labels"][label] = json!("flase");
+            let error = decode_expected_inspection(&raw, "memento").unwrap_err();
+            assert!(error.contains(label));
+        }
     }
 
     #[test]
@@ -1302,6 +1326,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn failed_journal_save_leaves_outage_claim_and_attempt_unpublished() {
+        // Exercise the notice-write and Start-ledger paths independently.
+        for recover in [false, true] {
+            let directory = tempfile::tempdir().expect("temp");
+            let sidecar = ExpectedStateStore::from_primary(directory.path().join("state.json"))
+                .expect("sidecar");
+            let stopped = inspection(false, None, "exited");
+            let docker = FakeDocker {
+                summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+                inspections: Arc::new(Mutex::new(VecDeque::from(vec![Ok(stopped); 6]))),
+            };
+            let (engine, starts) = engine(docker, sidecar.clone());
+            let mut config = config(recover);
+            config.targets[0].notify = Some(!recover);
+            let mut journal = ExpectedJournal::default();
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(100, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("initial outage recorded before grace expires");
+            let committed = sidecar.load().expect("initial outage on disk");
+            let backup = directory.path().join("sidecar-backup.json");
+            std::fs::rename(sidecar.path(), &backup).expect("keep previous journal");
+            std::fs::create_dir(sidecar.path()).expect("force the next save to fail");
+
+            let result = engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(111, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("must be a regular file")
+            );
+            assert_eq!(starts.load(Ordering::Acquire), 0);
+            assert_eq!(journal, committed, "recover={recover}: uncommitted journal");
+
+            std::fs::remove_dir(sidecar.path()).expect("restore a writable sidecar");
+            std::fs::rename(&backup, sidecar.path()).expect("restore previous journal");
+            let retry = engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(112, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("retry after the write path recovers");
+            assert_eq!(starts.load(Ordering::Acquire), usize::from(recover));
+            assert_eq!(retry.notifications.len(), usize::from(!recover));
+            assert_eq!(journal.targets["memento"].attempt_count, u32::from(recover));
+            assert_eq!(sidecar.load().expect("committed retry"), journal);
+        }
+    }
+
+    #[tokio::test]
     async fn opted_in_recovery_journals_before_one_exact_start_and_rechecks() {
         let directory = tempfile::tempdir().expect("temp");
         let sidecar =
@@ -1347,6 +1439,58 @@ mod tests {
                 .any(|item| item.body.contains("recovered"))
         );
         assert_eq!(journal.targets["memento"].attempt_in_flight, None);
+    }
+
+    #[tokio::test]
+    async fn invalid_live_restart_label_cannot_fall_back_to_json_at_preflight() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let stopped = inspection(false, None, "exited");
+        let invalid = labelled_inspection("false", "flase");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(invalid),
+                Ok(stopped),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let mut config = config(true);
+        config.targets[0].notify = Some(false);
+        let mut journal = ExpectedJournal::default();
+        engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(100, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("initial outage recorded before grace expires");
+        let report = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(111, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("preflight holds invalid policy evidence");
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        assert_eq!(report.start_attempted, Vec::<String>::new());
+        assert_eq!(report.notifications, Vec::<Notification>::new());
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.contains(EXPECTED_RESTART_LABEL))
+        );
+        assert_eq!(sidecar.load().unwrap().targets["memento"].attempt_count, 0);
     }
 
     #[tokio::test]

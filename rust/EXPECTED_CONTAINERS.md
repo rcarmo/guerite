@@ -69,8 +69,9 @@ healthy state produces one recovery notice. A container with no real Docker heal
 when it is running; `Test: ["NONE"]` is not treated as a health check.
 
 Docker list/inspect errors, ambiguous duplicate names, malformed inspect data, and canonical-name
-mismatches are held as uncertain. They neither authorize a start nor masquerade as a confirmed
-missing/stopped/unhealthy outage. Maintenance suppresses alerts and recovery without changing
+mismatches hold the target as uncertain. A present action label with an invalid boolean value also
+holds the target; JSON fallback applies only to missing labels. These cases do not authorise a start
+or count as a confirmed outage. Maintenance suppresses alerts and recovery without changing
 ordinary monitor policy for other containers.
 
 `recover=true` is a separate start-only opt-in. It can act only when the exact existing container is
