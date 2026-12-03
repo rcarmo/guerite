@@ -1,0 +1,1428 @@
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use chrono::{DateTime, Utc};
+use guerite_native::{ExpectedContainer, ExpectedContainersConfig};
+use guerite_state::{
+    ExpectedCondition, ExpectedJournal, ExpectedNotice, ExpectedStartAttempt, ExpectedStateStore,
+    ExpectedTargetState,
+};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::{ProductionError, ProductionScanEngine};
+use guerite_scan::Notification;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ExpectedInspection {
+    id: String,
+    name: String,
+    readiness: ExpectedReadiness,
+    labels: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExpectedReadiness {
+    Healthy,
+    Pending,
+    Stopped,
+    Unhealthy,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum ObservedTarget {
+    Healthy(ExpectedInspection),
+    Stopped(ExpectedInspection),
+    Unhealthy(ExpectedInspection),
+    Pending(ExpectedInspection),
+    Missing,
+    Ambiguous,
+    ApiError(String),
+    Malformed(String),
+}
+
+impl ObservedTarget {
+    const fn condition(&self) -> ExpectedCondition {
+        match self {
+            Self::Healthy(_) => ExpectedCondition::Healthy,
+            Self::Stopped(_) => ExpectedCondition::Stopped,
+            Self::Unhealthy(_) => ExpectedCondition::Unhealthy,
+            Self::Pending(_) => ExpectedCondition::Pending,
+            Self::Missing => ExpectedCondition::Missing,
+            Self::Ambiguous => ExpectedCondition::Ambiguous,
+            Self::ApiError(_) => ExpectedCondition::ApiError,
+            Self::Malformed(_) => ExpectedCondition::Unknown,
+        }
+    }
+
+    const fn inspection(&self) -> Option<&ExpectedInspection> {
+        match self {
+            Self::Healthy(value)
+            | Self::Stopped(value)
+            | Self::Unhealthy(value)
+            | Self::Pending(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    const fn confirmed_outage(&self) -> bool {
+        matches!(self, Self::Missing | Self::Stopped(_) | Self::Unhealthy(_))
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ExpectedTickReport {
+    pub notifications: Vec<Notification>,
+    pub warnings: Vec<String>,
+    pub start_attempted: Vec<String>,
+    pub recovered: Vec<String>,
+}
+
+struct ExpectedStep<'a> {
+    config: &'a ExpectedContainersConfig,
+    store: &'a ExpectedStateStore,
+    journal: &'a mut ExpectedJournal,
+    target: &'a ExpectedContainer,
+    now: DateTime<Utc>,
+    cancellation: &'a CancellationToken,
+    report: &'a mut ExpectedTickReport,
+}
+
+impl ProductionScanEngine {
+    /// Reconcile configured exact Docker names. This never runs an ordinary policy scan and only
+    /// performs one bounded, start-only mutation after durable attempt journaling.
+    pub async fn reconcile_expected(
+        &self,
+        config: &ExpectedContainersConfig,
+        store: &ExpectedStateStore,
+        journal: &mut ExpectedJournal,
+        now: DateTime<Utc>,
+        cancellation: CancellationToken,
+    ) -> Result<ExpectedTickReport, ProductionError> {
+        let (summaries, list_error) = match self.docker.list_all().await {
+            Ok(values) => (Some(values), None),
+            Err(error) => (
+                None,
+                Some(format!("Docker list-all request failed: {error}")),
+            ),
+        };
+        let mut report = ExpectedTickReport::default();
+        for target in &config.targets {
+            let observed = match summaries.as_ref() {
+                Some(values) => self.observe_expected_target(target, values).await,
+                None => ObservedTarget::ApiError(
+                    list_error
+                        .clone()
+                        .unwrap_or_else(|| "Docker list-all request failed".into()),
+                ),
+            };
+            let mut step = ExpectedStep {
+                config,
+                store,
+                journal,
+                target,
+                now,
+                cancellation: &cancellation,
+                report: &mut report,
+            };
+            self.reconcile_one_expected(&mut step, observed).await?;
+        }
+        Ok(report)
+    }
+
+    async fn observe_expected_target(
+        &self,
+        target: &ExpectedContainer,
+        summaries: &[guerite_docker::ContainerSummary],
+    ) -> ObservedTarget {
+        let matches = summaries
+            .iter()
+            .filter(|summary| {
+                summary
+                    .names
+                    .iter()
+                    .any(|name| name.trim_start_matches('/') == target.name)
+            })
+            .collect::<Vec<_>>();
+        let summary = match matches.as_slice() {
+            [] => return ObservedTarget::Missing,
+            [summary] => *summary,
+            _ => return ObservedTarget::Ambiguous,
+        };
+        let raw = match self.docker.inspect_expected_container(&summary.id).await {
+            Ok(raw) => raw,
+            Err(crate::ExpectedDockerReadError::NotFound) => return ObservedTarget::Missing,
+            Err(error) => {
+                return ObservedTarget::ApiError(format!(
+                    "Docker inspect request failed: {}",
+                    error.detail()
+                ));
+            }
+        };
+        match decode_expected_inspection(&raw, &target.name) {
+            Ok(value) if value.id != summary.id => ObservedTarget::Malformed(
+                "Docker inspect ID differs from the exact-name summary".into(),
+            ),
+            Ok(value) => match value.readiness {
+                ExpectedReadiness::Healthy => ObservedTarget::Healthy(value),
+                ExpectedReadiness::Pending => ObservedTarget::Pending(value),
+                ExpectedReadiness::Stopped => ObservedTarget::Stopped(value),
+                ExpectedReadiness::Unhealthy => ObservedTarget::Unhealthy(value),
+            },
+            Err(error) => ObservedTarget::Malformed(error),
+        }
+    }
+
+    async fn reconcile_one_expected(
+        &self,
+        step: &mut ExpectedStep<'_>,
+        observed: ObservedTarget,
+    ) -> Result<(), ProductionError> {
+        let config = step.config;
+        let store = step.store;
+        let journal = &mut *step.journal;
+        let target = step.target;
+        let now = step.now;
+        let report = &mut *step.report;
+        let mut entry = journal
+            .targets
+            .get(&target.name)
+            .cloned()
+            .unwrap_or_default();
+        if target.maintenance {
+            entry.condition = Some(ExpectedCondition::Maintenance);
+            persist_expected_target(store, journal, &target.name, &entry)?;
+            return Ok(());
+        }
+
+        if matches!(
+            observed,
+            ObservedTarget::ApiError(_) | ObservedTarget::Malformed(_) | ObservedTarget::Ambiguous
+        ) {
+            let detail = match &observed {
+                ObservedTarget::ApiError(detail) | ObservedTarget::Malformed(detail) => {
+                    detail.clone()
+                }
+                ObservedTarget::Ambiguous => {
+                    "multiple containers have the exact configured name".into()
+                }
+                _ => unreachable!(),
+            };
+            report
+                .warnings
+                .push(format!("expected container {} held: {detail}", target.name));
+            return Ok(());
+        }
+        if matches!(observed, ObservedTarget::Healthy(_)) {
+            Self::finish_expected_recovery(store, journal, target, report)?;
+            return Ok(());
+        }
+        if matches!(observed, ObservedTarget::Pending(_)) {
+            entry.condition = Some(ExpectedCondition::Pending);
+            persist_expected_target(store, journal, &target.name, &entry)?;
+            return Ok(());
+        }
+
+        let now_seconds = now.timestamp();
+        if entry.outage_started_at.is_none() || !observed.confirmed_outage() {
+            entry.outage_started_at = Some(now_seconds);
+            entry.attempt_count = 0;
+            entry.last_attempt_at = None;
+            entry.next_attempt_at = None;
+            entry.attempt_in_flight = None;
+            entry.alert_claimed = false;
+            entry.recovery_claimed = false;
+            entry.exhaustion_claimed = false;
+        }
+        entry.condition = Some(observed.condition());
+        entry.container_id = observed.inspection().map(|value| value.id.clone());
+
+        let started = entry.outage_started_at.unwrap_or(now_seconds);
+        let outage_age = u64::try_from(now_seconds.saturating_sub(started)).unwrap_or(0);
+        let grace = config.grace_seconds(target);
+        if outage_age >= grace && !entry.alert_claimed {
+            entry.alert_claimed = true;
+            let notice = ExpectedNotice {
+                id: format!(
+                    "{}:outage:{}",
+                    target.name,
+                    entry.outage_started_at.unwrap_or(0)
+                ),
+                title: format!("Guerite expected container {}", target.name),
+                body: format!(
+                    "Expected container {} is {}.",
+                    target.name,
+                    observed.condition().label()
+                ),
+            };
+            persist_expected_notice(store, journal, &target.name, &entry, notice.clone())?;
+            report.notifications.push(Notification {
+                title: notice.title,
+                body: notice.body,
+            });
+        }
+
+        self.maybe_start_expected(step, &mut entry, &observed, outage_age, grace, now_seconds)
+            .await
+    }
+
+    fn settle_in_flight_attempt(
+        step: &mut ExpectedStep<'_>,
+        entry: &mut ExpectedTargetState,
+        observed: &ObservedTarget,
+    ) -> Result<bool, ProductionError> {
+        let Some(attempt) = entry.attempt_in_flight.clone() else {
+            return Ok(true);
+        };
+        match observed {
+            ObservedTarget::Stopped(inspection) if inspection.id == attempt.container_id => {
+                entry.attempt_in_flight = None;
+            }
+            ObservedTarget::Unhealthy(inspection) if inspection.id == attempt.container_id => {
+                entry.attempt_in_flight = None;
+            }
+            ObservedTarget::Missing => entry.attempt_in_flight = None,
+            _ => {
+                persist_expected_target(step.store, step.journal, &step.target.name, entry)?;
+                return Ok(false);
+            }
+        }
+        persist_expected_target(step.store, step.journal, &step.target.name, entry)?;
+        Ok(true)
+    }
+
+    async fn maybe_start_expected(
+        &self,
+        step: &mut ExpectedStep<'_>,
+        entry: &mut ExpectedTargetState,
+        observed: &ObservedTarget,
+        outage_age: u64,
+        grace: u64,
+        now_seconds: i64,
+    ) -> Result<(), ProductionError> {
+        if !Self::settle_in_flight_attempt(step, entry, observed)? {
+            return Ok(());
+        }
+        let config = step.config;
+        let store = step.store;
+        let journal = &mut *step.journal;
+        let target = step.target;
+        let cancellation = step.cancellation;
+        let report = &mut *step.report;
+
+        if outage_age < grace
+            || observed.condition() != ExpectedCondition::Stopped
+            || !target.recover
+            || target.no_restart
+            || self.settings.monitor.dry_run
+            || self.settings.monitor.no_restart
+            || self.settings.monitor.monitor_only
+        {
+            persist_expected_target(store, journal, &target.name, entry)?;
+            return Ok(());
+        }
+        let Some(inspection) = observed
+            .inspection()
+            .filter(|inspection| inspection.readiness == ExpectedReadiness::Stopped)
+        else {
+            persist_expected_target(store, journal, &target.name, entry)?;
+            return Ok(());
+        };
+        let modes = guerite_native::monitor::resolve_container_modes(
+            &guerite_native::monitor::ContainerView {
+                id: inspection.id.clone(),
+                name: inspection.name.clone(),
+                labels: inspection.labels.clone(),
+                ..guerite_native::monitor::ContainerView::default()
+            },
+            &self.settings.monitor,
+        );
+        if modes.no_restart {
+            report.warnings.push(format!(
+                "expected container {} has no-restart label; start recovery skipped",
+                target.name
+            ));
+            persist_expected_target(store, journal, &target.name, entry)?;
+            return Ok(());
+        }
+        if entry.attempt_count >= config.start_attempt_limit {
+            if !entry.exhaustion_claimed {
+                entry.exhaustion_claimed = true;
+                let notice = ExpectedNotice {
+                    id: format!(
+                        "{}:exhausted:{}",
+                        target.name,
+                        entry.outage_started_at.unwrap_or(0)
+                    ),
+                    title: format!("Guerite expected container {}", target.name),
+                    body: format!(
+                        "Expected container {} remains stopped after {} start attempts; recovery exhausted.",
+                        target.name, entry.attempt_count
+                    ),
+                };
+                persist_expected_notice(store, journal, &target.name, entry, notice.clone())?;
+                report.notifications.push(Notification {
+                    title: notice.title,
+                    body: notice.body,
+                });
+            }
+            return Ok(());
+        }
+        if entry.next_attempt_at.is_some_and(|next| now_seconds < next)
+            || cancellation.is_cancelled()
+        {
+            persist_expected_target(store, journal, &target.name, entry)?;
+            return Ok(());
+        }
+
+        self.perform_expected_start(step, entry, inspection, now_seconds)
+            .await
+    }
+
+    async fn perform_expected_start(
+        &self,
+        step: &mut ExpectedStep<'_>,
+        entry: &mut ExpectedTargetState,
+        inspection: &ExpectedInspection,
+        now_seconds: i64,
+    ) -> Result<(), ProductionError> {
+        if step.cancellation.is_cancelled() {
+            return Ok(());
+        }
+        let raw = match self.docker.inspect_expected_container(&inspection.id).await {
+            Ok(raw) => raw,
+            Err(crate::ExpectedDockerReadError::NotFound) => {
+                step.report.warnings.push(format!(
+                    "expected container {} disappeared before Start; no attempt dispatched",
+                    step.target.name
+                ));
+                return Ok(());
+            }
+            Err(error) => {
+                step.report.warnings.push(format!(
+                    "expected container {} pre-start inspect failed: {}",
+                    step.target.name,
+                    error.detail()
+                ));
+                return Ok(());
+            }
+        };
+        let fresh = match decode_expected_inspection(&raw, &step.target.name) {
+            Ok(value)
+                if value.id == inspection.id && value.readiness == ExpectedReadiness::Stopped =>
+            {
+                value
+            }
+            Ok(_) => {
+                step.report.warnings.push(format!(
+                    "expected container {} changed state before Start; no attempt dispatched",
+                    step.target.name
+                ));
+                return Ok(());
+            }
+            Err(error) => {
+                step.report.warnings.push(format!(
+                    "expected container {} pre-start inspect held: {error}",
+                    step.target.name
+                ));
+                return Ok(());
+            }
+        };
+        if expected_modes_block_start(&fresh, &self.settings.monitor) {
+            step.report.warnings.push(format!(
+                "expected container {} gained no-restart policy; no attempt dispatched",
+                step.target.name
+            ));
+            return Ok(());
+        }
+        if step.cancellation.is_cancelled() {
+            return Ok(());
+        }
+
+        let previous_entry = entry.clone();
+        entry.attempt_count += 1;
+        entry.last_attempt_at = Some(now_seconds);
+        entry.next_attempt_at =
+            Some(now_seconds.saturating_add(
+                i64::try_from(step.config.start_backoff_seconds).unwrap_or(i64::MAX),
+            ));
+        entry.attempt_in_flight = Some(ExpectedStartAttempt {
+            container_id: inspection.id.clone(),
+            started_at: now_seconds,
+            container_name: inspection.name.clone(),
+        });
+        persist_expected_target(step.store, step.journal, &step.target.name, entry)?;
+        if step.cancellation.is_cancelled() {
+            *entry = previous_entry;
+            return persist_expected_target(step.store, step.journal, &step.target.name, entry);
+        }
+        step.report.start_attempted.push(step.target.name.clone());
+        let start_error = self
+            .lifecycle
+            .start_expected_container(
+                &inspection.id,
+                Duration::from_secs(step.config.start_timeout_seconds),
+            )
+            .await
+            .err()
+            .map(|error| error.message);
+        self.observe_expected_start_result(
+            step.store,
+            step.journal,
+            step.target,
+            step.report,
+            start_error,
+        )
+        .await
+    }
+
+    async fn observe_expected_start_result(
+        &self,
+        store: &ExpectedStateStore,
+        journal: &mut ExpectedJournal,
+        target: &ExpectedContainer,
+        report: &mut ExpectedTickReport,
+        start_error: Option<String>,
+    ) -> Result<(), ProductionError> {
+        let Some(attempt) = journal
+            .targets
+            .get(&target.name)
+            .and_then(|entry| entry.attempt_in_flight.clone())
+        else {
+            return Ok(());
+        };
+        let observed = match self
+            .docker
+            .inspect_expected_container(&attempt.container_id)
+            .await
+        {
+            Ok(raw) => decode_expected_inspection(&raw, &target.name).map_or_else(
+                ObservedTarget::Malformed,
+                |value| {
+                    if value.id == attempt.container_id {
+                        match value.readiness {
+                            ExpectedReadiness::Healthy => ObservedTarget::Healthy(value),
+                            ExpectedReadiness::Pending => ObservedTarget::Pending(value),
+                            ExpectedReadiness::Stopped => ObservedTarget::Stopped(value),
+                            ExpectedReadiness::Unhealthy => ObservedTarget::Unhealthy(value),
+                        }
+                    } else {
+                        ObservedTarget::Malformed(
+                            "post-start inspect ID differs from the journaled attempt".into(),
+                        )
+                    }
+                },
+            ),
+            Err(crate::ExpectedDockerReadError::NotFound) => ObservedTarget::Missing,
+            Err(error) => ObservedTarget::ApiError(error.detail().to_owned()),
+        };
+        if matches!(observed, ObservedTarget::Healthy(_)) {
+            Self::finish_expected_recovery(store, journal, target, report)?;
+            return Ok(());
+        }
+        if matches!(observed, ObservedTarget::Pending(_)) {
+            let mut entry = journal
+                .targets
+                .get(&target.name)
+                .cloned()
+                .unwrap_or_default();
+            entry.condition = Some(ExpectedCondition::Pending);
+            persist_expected_target(store, journal, &target.name, &entry)?;
+            return Ok(());
+        }
+        if matches!(observed, ObservedTarget::Stopped(_)) {
+            journal
+                .targets
+                .entry(target.name.clone())
+                .or_default()
+                .attempt_in_flight = None;
+        }
+        let mut entry = journal
+            .targets
+            .get(&target.name)
+            .cloned()
+            .unwrap_or_default();
+        entry.condition = Some(observed.condition());
+        let detail = start_error.unwrap_or_else(|| observed.condition().label().to_owned());
+        let notice = ExpectedNotice {
+            id: format!(
+                "{}:attempt:{}:{}",
+                target.name,
+                entry.outage_started_at.unwrap_or(0),
+                entry.attempt_count
+            ),
+            title: format!("Guerite expected container {}", target.name),
+            body: format!(
+                "Expected container {} start attempt {} failed: {}.",
+                target.name, entry.attempt_count, detail
+            ),
+        };
+        persist_expected_notice(store, journal, &target.name, &entry, notice.clone())?;
+        report.notifications.push(Notification {
+            title: notice.title,
+            body: notice.body,
+        });
+        Ok(())
+    }
+
+    fn finish_expected_recovery(
+        store: &ExpectedStateStore,
+        journal: &mut ExpectedJournal,
+        target: &ExpectedContainer,
+        report: &mut ExpectedTickReport,
+    ) -> Result<(), ProductionError> {
+        let Some(mut entry) = journal.targets.get(&target.name).cloned() else {
+            return Ok(());
+        };
+        let should_notify = entry.alert_claimed && !entry.recovery_claimed;
+        let outage_id = entry.outage_started_at.unwrap_or(0);
+        entry.condition = Some(ExpectedCondition::Healthy);
+        entry.outage_started_at = None;
+        entry.container_id = None;
+        entry.attempt_in_flight = None;
+        entry.attempt_count = 0;
+        entry.last_attempt_at = None;
+        entry.next_attempt_at = None;
+        entry.exhaustion_claimed = false;
+        entry.recovery_claimed = true;
+        if should_notify {
+            let notice = ExpectedNotice {
+                id: format!("{}:recovered:{outage_id}", target.name),
+                title: format!("Guerite expected container {}", target.name),
+                body: format!(
+                    "Expected container {} recovered and is running/healthy.",
+                    target.name
+                ),
+            };
+            persist_expected_notice(store, journal, &target.name, &entry, notice.clone())?;
+            report.notifications.push(Notification {
+                title: notice.title,
+                body: notice.body,
+            });
+            report.recovered.push(target.name.clone());
+        } else {
+            persist_expected_target(store, journal, &target.name, &entry)?;
+        }
+        Ok(())
+    }
+}
+
+fn persist_expected_notice(
+    store: &ExpectedStateStore,
+    journal: &mut ExpectedJournal,
+    name: &str,
+    entry: &ExpectedTargetState,
+    notice: ExpectedNotice,
+) -> Result<(), ProductionError> {
+    journal.targets.insert(name.to_owned(), entry.clone());
+    if !journal
+        .pending_notifications
+        .iter()
+        .any(|pending| pending.id == notice.id)
+    {
+        journal.pending_notifications.push(notice);
+    }
+    store
+        .save(journal)
+        .map_err(|error| expected_save_error(&error))
+}
+
+fn persist_expected_target(
+    store: &ExpectedStateStore,
+    journal: &mut ExpectedJournal,
+    name: &str,
+    entry: &ExpectedTargetState,
+) -> Result<(), ProductionError> {
+    journal.targets.insert(name.to_owned(), entry.clone());
+    store
+        .save(journal)
+        .map_err(|error| expected_save_error(&error))
+}
+
+fn expected_modes_block_start(
+    inspection: &ExpectedInspection,
+    settings: &guerite_native::Settings,
+) -> bool {
+    guerite_native::monitor::resolve_container_modes(
+        &guerite_native::monitor::ContainerView {
+            id: inspection.id.clone(),
+            name: inspection.name.clone(),
+            labels: inspection.labels.clone(),
+            ..guerite_native::monitor::ContainerView::default()
+        },
+        settings,
+    )
+    .no_restart
+}
+
+fn expected_save_error(error: &std::io::Error) -> ProductionError {
+    ProductionError::State(format!("expected-container sidecar: {error}"))
+}
+
+fn decode_expected_labels(
+    config: &serde_json::Map<String, Value>,
+) -> Result<BTreeMap<String, String>, String> {
+    match config.get("Labels") {
+        Some(Value::Null) => Ok(BTreeMap::new()),
+        Some(Value::Object(values)) => values
+            .iter()
+            .map(|(name, value)| {
+                value
+                    .as_str()
+                    .map(|value| (name.clone(), value.to_owned()))
+                    .ok_or_else(|| format!("inspect label {name} is not a string"))
+            })
+            .collect(),
+        Some(_) => Err("inspect Labels is not an object or null".into()),
+        None => Err("inspect missing Labels field".into()),
+    }
+}
+
+fn decode_expected_inspection(
+    raw: &Value,
+    expected_name: &str,
+) -> Result<ExpectedInspection, String> {
+    let root = raw
+        .as_object()
+        .ok_or_else(|| "malformed inspect object".to_owned())?;
+    let config = root
+        .get("Config")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "inspect missing Config object".to_owned())?;
+    let labels = decode_expected_labels(config)?;
+    let id = root
+        .get("Id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "inspect missing ID".to_owned())?;
+    let name = root
+        .get("Name")
+        .and_then(Value::as_str)
+        .map(|name| name.trim_start_matches('/'))
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "inspect missing canonical name".to_owned())?;
+    if name != expected_name {
+        return Err(format!(
+            "canonical inspect name {name} differs from configured exact name {expected_name}"
+        ));
+    }
+    let state = root
+        .get("State")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "inspect missing State object".to_owned())?;
+    let running = state
+        .get("Running")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "inspect missing Running boolean".to_owned())?;
+    let status = state
+        .get("Status")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "inspect missing Status string".to_owned())?;
+    let paused = state
+        .get("Paused")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "inspect missing Paused boolean".to_owned())?;
+    let restarting = state
+        .get("Restarting")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| "inspect missing Restarting boolean".to_owned())?;
+    let safely_running = running && !paused && !restarting && status == "running";
+    let safely_startable =
+        !running && !paused && !restarting && matches!(status, "created" | "exited");
+    let has_healthcheck = match config.get("Healthcheck") {
+        None | Some(Value::Null) => false,
+        Some(Value::Object(health)) => {
+            let test = health
+                .get("Test")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "inspect Healthcheck.Test is not an array".to_owned())?;
+            let first = test
+                .first()
+                .and_then(Value::as_str)
+                .ok_or_else(|| "inspect Healthcheck.Test has no string command".to_owned())?;
+            !first.eq_ignore_ascii_case("NONE")
+        }
+        Some(_) => return Err("inspect Healthcheck is not an object or null".to_owned()),
+    };
+    let health_status = if safely_running && has_healthcheck {
+        Some(
+            state
+                .get("Health")
+                .and_then(Value::as_object)
+                .and_then(|health| health.get("Status"))
+                .and_then(Value::as_str)
+                .ok_or_else(|| "inspect missing typed Health.Status".to_owned())?,
+        )
+    } else {
+        None
+    };
+    let health_pending = health_status == Some("starting");
+    let healthy = safely_running && (health_status.is_none() || health_status == Some("healthy"));
+    Ok(ExpectedInspection {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        readiness: if safely_running && healthy {
+            ExpectedReadiness::Healthy
+        } else if safely_running && health_pending {
+            ExpectedReadiness::Pending
+        } else if safely_startable {
+            ExpectedReadiness::Stopped
+        } else {
+            ExpectedReadiness::Unhealthy
+        },
+        labels,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use async_trait::async_trait;
+    use guerite_docker::ContainerSummary;
+    use guerite_native::Settings;
+    use guerite_scan::{ActionOutcome, EngineError, HookRequest, Notification};
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::{
+        DockerEffects, LifecycleInvocation, LifecycleService, NotificationEffects,
+        ProductionSettings, StateEffects,
+    };
+
+    #[derive(Clone, Debug)]
+    struct FakeDocker {
+        summaries: Arc<Mutex<Result<Vec<ContainerSummary>, String>>>,
+        inspections: Arc<Mutex<VecDeque<Result<Value, String>>>>,
+    }
+
+    #[async_trait]
+    impl DockerEffects for FakeDocker {
+        async fn list_all(&self) -> Result<Vec<ContainerSummary>, String> {
+            self.summaries.lock().expect("summaries").clone()
+        }
+
+        async fn list(&self, _label: &str) -> Result<Vec<ContainerSummary>, String> {
+            Ok(Vec::new())
+        }
+
+        async fn inspect_container(&self, _id: &str) -> Result<Value, String> {
+            self.inspections
+                .lock()
+                .expect("inspections")
+                .pop_front()
+                .unwrap_or_else(|| Err("no inspection queued".into()))
+        }
+
+        async fn inspect_image(&self, _image: &str) -> Result<Value, String> {
+            Err("not used".into())
+        }
+
+        async fn pull_image(&self, _repository: &str, _tag: &str) -> Result<(), String> {
+            Err("not used".into())
+        }
+
+        async fn remove_image(&self, _image_id: &str) -> Result<(), String> {
+            Err("not used".into())
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    struct NoNotifications;
+
+    #[async_trait]
+    impl NotificationEffects for NoNotifications {
+        async fn notify(&self, _notification: &Notification) -> Result<(), String> {
+            Ok(())
+        }
+
+        async fn startup_pushover(&self, _notification: &Notification) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    struct MemoryState;
+
+    impl StateEffects for MemoryState {
+        fn load(&self) -> guerite_state::LoadReport {
+            guerite_state::LoadReport {
+                state: guerite_state::MonitorState::default(),
+                issues: Vec::new(),
+            }
+        }
+
+        fn save(&self, _state: &guerite_state::MonitorState) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    struct StartRecorder {
+        starts: Arc<AtomicUsize>,
+        sidecar: ExpectedStateStore,
+        fail_start: bool,
+    }
+
+    #[async_trait]
+    impl LifecycleService for StartRecorder {
+        async fn start_expected_container(
+            &self,
+            _container_id: &str,
+            _timeout: Duration,
+        ) -> Result<(), EngineError> {
+            let persisted = self.sidecar.load().expect("durable attempt journal");
+            let target = persisted.targets.get("memento").expect("target journal");
+            assert!(target.attempt_in_flight.is_some());
+            self.starts.fetch_add(1, Ordering::AcqRel);
+            if self.fail_start {
+                Err(EngineError::recoverable(
+                    "start timed out after remote success",
+                ))
+            } else {
+                Ok(())
+            }
+        }
+
+        async fn action(
+            &self,
+            _invocation: LifecycleInvocation,
+            _state: &mut guerite_state::MonitorState,
+        ) -> Result<ActionOutcome, EngineError> {
+            unreachable!("expected recovery cannot enter ordinary lifecycle")
+        }
+
+        async fn run_hook(&self, _request: HookRequest) -> Result<(), EngineError> {
+            unreachable!()
+        }
+
+        async fn recover(
+            &self,
+            _stage: &str,
+            _state: &mut guerite_state::MonitorState,
+        ) -> Result<Vec<String>, EngineError> {
+            unreachable!()
+        }
+    }
+
+    fn summary() -> ContainerSummary {
+        ContainerSummary {
+            id: "stable-id".into(),
+            names: vec!["/memento".into()],
+            state: "exited".into(),
+            ..ContainerSummary::default()
+        }
+    }
+
+    fn inspection(running: bool, health: Option<&str>, status: &str) -> Value {
+        let mut state = json!({
+            "Running": running,
+            "Paused": false,
+            "Restarting": false,
+            "Status": status,
+        });
+        if let Some(health) = health {
+            state["Health"] = json!({"Status": health});
+        }
+        json!({
+            "Id": "stable-id",
+            "Name": "/memento",
+            "Config": {
+                "Labels": {},
+                "Healthcheck": {"Test": ["CMD-SHELL", "true"]}
+            },
+            "State": state
+        })
+    }
+
+    fn config(recover: bool) -> ExpectedContainersConfig {
+        ExpectedContainersConfig::parse(&format!(
+            r#"{{"poll_seconds":60,"grace_seconds":10,"start_timeout_seconds":2,"start_backoff_seconds":5,"start_attempt_limit":2,"targets":[{{"name":"memento","recover":{recover}}}]}}"#
+        ))
+        .expect("config")
+    }
+
+    fn engine(
+        docker: FakeDocker,
+        sidecar: ExpectedStateStore,
+    ) -> (ProductionScanEngine, Arc<AtomicUsize>) {
+        engine_with_start_result(docker, sidecar, false)
+    }
+
+    fn engine_with_start_result(
+        docker: FakeDocker,
+        sidecar: ExpectedStateStore,
+        fail_start: bool,
+    ) -> (ProductionScanEngine, Arc<AtomicUsize>) {
+        let starts = Arc::new(AtomicUsize::new(0));
+        let settings = ProductionSettings::new(Settings {
+            state_file: "/tmp/guerite-expected-unit.json".into(),
+            ..Settings::default()
+        })
+        .expect("settings");
+        let engine = ProductionScanEngine::from_parts(
+            settings,
+            Arc::new(docker),
+            Arc::new(NoNotifications),
+            Arc::new(MemoryState),
+            Arc::new(StartRecorder {
+                starts: starts.clone(),
+                sidecar,
+                fail_start,
+            }),
+        );
+        (engine, starts)
+    }
+
+    #[test]
+    fn malformed_labels_fail_closed() {
+        let raw = json!({
+            "Id": "stable-id",
+            "Name": "/memento",
+            "Config": {"Labels": ["not-an-object"]},
+            "State": {"Running": false, "Paused": false, "Restarting": false, "Status": "exited"}
+        });
+        assert!(decode_expected_inspection(&raw, "memento").is_err());
+    }
+
+    #[test]
+    fn stopped_with_healthcheck_no_health_and_null_labels_is_safe_start_candidate() {
+        let raw = json!({
+            "Id": "stable-id",
+            "Name": "/memento",
+            "Config": {"Labels": null, "Healthcheck": {"Test": ["CMD", "true"]}},
+            "State": {"Running": false, "Paused": false, "Restarting": false, "Status": "exited"}
+        });
+        let value =
+            decode_expected_inspection(&raw, "memento").expect("wire-shaped stopped inspect");
+        assert_eq!(value.readiness, ExpectedReadiness::Stopped);
+        assert!(value.labels.is_empty());
+    }
+
+    #[test]
+    fn docker_healthcheck_none_is_not_an_enabled_healthcheck() {
+        let raw = json!({
+            "Id": "stable-id",
+            "Name": "/memento",
+            "Config": {"Labels": {}, "Healthcheck": {"Test": ["NONE"]}},
+            "State": {"Running": true, "Paused": false, "Restarting": false, "Status": "running"}
+        });
+        let value = decode_expected_inspection(&raw, "memento").expect("healthy without check");
+        assert_eq!(value.readiness, ExpectedReadiness::Healthy);
+    }
+
+    #[tokio::test]
+    async fn alert_only_stopped_target_never_starts_and_recovers_once() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(true, Some("healthy"), "running")),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = config(false);
+        let mut journal = ExpectedJournal::default();
+        let first = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(100, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("first observation");
+        assert_eq!(first.notifications, Vec::<Notification>::new());
+        let second = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(111, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("grace alert");
+        assert_eq!(second.notifications.len(), 1);
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        let recovered = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(112, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("recovery");
+        assert_eq!(recovered.notifications.len(), 1);
+        assert!(recovered.recovered.contains(&"memento".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn opted_in_recovery_journals_before_one_exact_start_and_rechecks() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(true, Some("healthy"), "running")),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = config(true);
+        let mut journal = ExpectedJournal::default();
+        engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(100, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("start outage");
+        let result = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(111, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("start attempt");
+        assert_eq!(starts.load(Ordering::Acquire), 1);
+        assert_eq!(result.start_attempted, ["memento"]);
+        assert!(
+            result
+                .notifications
+                .iter()
+                .any(|item| item.body.contains("recovered"))
+        );
+        assert_eq!(journal.targets["memento"].attempt_in_flight, None);
+    }
+
+    #[tokio::test]
+    async fn failed_preflight_restores_unconsumed_attempt_ledger() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Err("preflight unavailable".into()),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = config(true);
+        let mut journal = ExpectedJournal::default();
+        for second in [100, 111] {
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(second, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("preflight hold");
+        }
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        assert_eq!(journal.targets["memento"].attempt_count, 0);
+        assert_eq!(journal.targets["memento"].next_attempt_at, None);
+        assert_eq!(journal.targets["memento"].attempt_in_flight, None);
+    }
+
+    #[tokio::test]
+    async fn late_success_after_start_error_counts_as_observed_recovery() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(false, Some("unhealthy"), "exited")),
+                Ok(inspection(true, Some("healthy"), "running")),
+            ]))),
+        };
+        let (engine, starts) = engine_with_start_result(docker, sidecar.clone(), true);
+        let config = config(true);
+        let mut journal = ExpectedJournal::default();
+        engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(100, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("start outage");
+        let report = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(111, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("late observed recovery");
+        assert_eq!(starts.load(Ordering::Acquire), 1);
+        assert!(report.recovered.contains(&"memento".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn running_unhealthy_alerts_but_health_starting_is_pending() {
+        for (status, expected_kind) in [("unhealthy", "alert"), ("starting", "pending")] {
+            let directory = tempfile::tempdir().expect("temp");
+            let sidecar = ExpectedStateStore::from_primary(directory.path().join("state.json"))
+                .expect("sidecar");
+            let docker = FakeDocker {
+                summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+                inspections: Arc::new(Mutex::new(VecDeque::from([
+                    Ok(inspection(true, Some(status), "running")),
+                    Ok(inspection(true, Some(status), "running")),
+                ]))),
+            };
+            let (engine, starts) = engine(docker, sidecar.clone());
+            let config = config(true);
+            let mut journal = ExpectedJournal::default();
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(100, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("first health observation");
+            let report = engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(111, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("health grace observation");
+            assert_eq!(starts.load(Ordering::Acquire), 0);
+            if expected_kind == "alert" {
+                assert_eq!(report.notifications.len(), 1);
+                assert_eq!(
+                    journal.targets["memento"].condition,
+                    Some(ExpectedCondition::Unhealthy)
+                );
+            } else {
+                assert_eq!(report.notifications, Vec::<Notification>::new());
+                assert_eq!(
+                    journal.targets["memento"].condition,
+                    Some(ExpectedCondition::Pending)
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn repeated_start_failures_exhaust_durable_budget_without_recreate() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let stopped = inspection(false, Some("unhealthy"), "exited");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = config(true);
+        let mut journal = ExpectedJournal::default();
+        for second in [100, 111, 117, 123] {
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(second, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("bounded recovery attempt");
+        }
+        assert_eq!(starts.load(Ordering::Acquire), 2);
+        assert_eq!(journal.targets["memento"].attempt_count, 2);
+        assert!(
+            journal
+                .pending_notifications
+                .iter()
+                .any(|notice| { notice.body.contains("recovery exhausted") })
+        );
+    }
+
+    #[tokio::test]
+    async fn confirmed_missing_alerts_but_never_starts() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(Vec::new()))),
+            inspections: Arc::new(Mutex::new(VecDeque::new())),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = config(true);
+        let mut journal = ExpectedJournal::default();
+        let first = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(100, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("start outage");
+        assert_eq!(first.notifications, Vec::<Notification>::new());
+        let second = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(111, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("missing alert");
+        assert_eq!(second.notifications.len(), 1);
+        assert!(second.notifications[0].body.contains("missing"));
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+    }
+
+    #[tokio::test]
+    async fn malformed_ambiguous_and_api_error_never_authorize_start_or_alert() {
+        for (summary, inspection, expected_warning) in [
+            (
+                Ok(vec![summary()]),
+                Err("api failed".into()),
+                "Docker inspect",
+            ),
+            (
+                Ok(vec![summary(), summary()]),
+                Ok(Value::Null),
+                "multiple containers",
+            ),
+            (
+                Ok(vec![summary()]),
+                Ok(
+                    json!({"Id":"stable-id","Name":"/other","State":{"Running":false,"Status":"exited"},"Config":{"Labels":{}}}),
+                ),
+                "canonical inspect name",
+            ),
+        ] {
+            let directory = tempfile::tempdir().expect("temp");
+            let sidecar = ExpectedStateStore::from_primary(directory.path().join("state.json"))
+                .expect("sidecar");
+            let docker = FakeDocker {
+                summaries: Arc::new(Mutex::new(summary)),
+                inspections: Arc::new(Mutex::new(VecDeque::from([inspection]))),
+            };
+            let (engine, starts) = engine(docker, sidecar.clone());
+            let config = config(true);
+            let mut journal = ExpectedJournal::default();
+            let report = engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(1_000, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("safe hold");
+            assert_eq!(report.notifications, Vec::<Notification>::new());
+            assert_eq!(starts.load(Ordering::Acquire), 0);
+            if !expected_warning.is_empty() {
+                assert!(
+                    report
+                        .warnings
+                        .iter()
+                        .any(|warning| warning.contains(expected_warning))
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelled_or_unsafe_stopped_target_cannot_start() {
+        for (cancellation, inspect) in [
+            (true, inspection(false, Some("unhealthy"), "exited")),
+            (
+                false,
+                json!({
+                    "Id":"stable-id","Name":"/memento","Config":{"Labels":{}},
+                    "State":{"Running":false,"Paused":true,"Restarting":false,"Status":"exited"}
+                }),
+            ),
+        ] {
+            let directory = tempfile::tempdir().expect("temp");
+            let sidecar = ExpectedStateStore::from_primary(directory.path().join("state.json"))
+                .expect("sidecar");
+            let docker = FakeDocker {
+                summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
+                inspections: Arc::new(Mutex::new(VecDeque::from([Ok(inspect)]))),
+            };
+            let (engine, starts) = engine(docker, sidecar.clone());
+            let config = config(true);
+            let mut journal = ExpectedJournal::default();
+            journal.targets.insert(
+                "memento".into(),
+                ExpectedTargetState {
+                    outage_started_at: Some(0),
+                    alert_claimed: true,
+                    ..ExpectedTargetState::default()
+                },
+            );
+            let token = CancellationToken::new();
+            if cancellation {
+                token.cancel();
+            }
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(100, 0).unwrap(),
+                    token,
+                )
+                .await
+                .expect("safe skip");
+            assert_eq!(starts.load(Ordering::Acquire), 0);
+        }
+    }
+}

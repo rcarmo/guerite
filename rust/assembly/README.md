@@ -1,7 +1,8 @@
 # Guerite native assembly
 
 This crate is the production composition and `guerite` binary. It has no Python fallback and does
-not replace or modify sibling component crates.
+not replace or modify sibling component crates. Optional expected-container monitoring and safe
+start-only recovery are documented in [`../EXPECTED_CONTAINERS.md`](../EXPECTED_CONTAINERS.md).
 
 `NativeRuntimeFactory` validates/connects Docker, builds the real `ProductionScanEngine` and
 `EffectsService`, and supplies a scanner implementing `guerite_runtime::Scanner` around

@@ -114,6 +114,10 @@ pub struct ProductionSettings {
 
 impl ProductionSettings {
     pub fn new(monitor: Settings) -> Result<Self, ProductionError> {
+        guerite_native::ExpectedContainersConfig::from_optional(
+            monitor.expected_containers.as_deref(),
+        )
+        .map_err(|error| ProductionError::Settings(error.to_string()))?;
         let paths = ProductionPaths::validate(&monitor.state_file)?;
         let notifications = NotificationSettings::new(monitor.notifications.iter().cloned())
             .with_pushover_credentials(
@@ -186,6 +190,16 @@ pub struct LifecycleInvocation {
 
 #[async_trait]
 pub trait LifecycleService: Send + Sync + fmt::Debug {
+    async fn start_expected_container(
+        &self,
+        _container_id: &str,
+        _timeout: std::time::Duration,
+    ) -> Result<(), EngineError> {
+        Err(EngineError::fatal(
+            "expected-container recovery adapter is not wired",
+        ))
+    }
+
     async fn prune(
         &self,
         request: PruneRequest,
@@ -246,10 +260,31 @@ impl LifecycleService for UnavailableLifecycle {
     }
 }
 
+#[derive(Clone, Debug)]
+enum ExpectedDockerReadError {
+    NotFound,
+    Other(String),
+}
+
+impl ExpectedDockerReadError {
+    fn detail(&self) -> &str {
+        match self {
+            Self::NotFound => "container disappeared before inspect",
+            Self::Other(detail) => detail,
+        }
+    }
+}
+
 #[async_trait]
 trait DockerEffects: Send + Sync + fmt::Debug {
     async fn list(&self, label: &str) -> Result<Vec<guerite_docker::ContainerSummary>, String>;
+    async fn list_all(&self) -> Result<Vec<guerite_docker::ContainerSummary>, String>;
     async fn inspect_container(&self, id: &str) -> Result<Value, String>;
+    async fn inspect_expected_container(&self, id: &str) -> Result<Value, ExpectedDockerReadError> {
+        self.inspect_container(id)
+            .await
+            .map_err(ExpectedDockerReadError::Other)
+    }
     async fn inspect_image(&self, image: &str) -> Result<Value, String>;
     async fn pull_image(&self, repository: &str, tag: &str) -> Result<(), String>;
     async fn remove_image(&self, image_id: &str) -> Result<(), String>;
@@ -262,6 +297,24 @@ struct RealDockerEffects {
 
 #[async_trait]
 impl DockerEffects for RealDockerEffects {
+    async fn inspect_expected_container(&self, id: &str) -> Result<Value, ExpectedDockerReadError> {
+        self.client
+            .inspect_container(id)
+            .await
+            .map(|inspection| inspection.document().value().clone())
+            .map_err(|error| match error.kind() {
+                guerite_docker::ErrorKind::NotFound => ExpectedDockerReadError::NotFound,
+                _ => ExpectedDockerReadError::Other(error.to_string()),
+            })
+    }
+
+    async fn list_all(&self) -> Result<Vec<guerite_docker::ContainerSummary>, String> {
+        self.client
+            .list_containers(ListOptions::all())
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     async fn list(&self, label: &str) -> Result<Vec<guerite_docker::ContainerSummary>, String> {
         self.client
             .list_containers(ListOptions::running().with_label(label))
@@ -346,12 +399,30 @@ fn percent_reference(value: &str) -> String {
 #[async_trait]
 trait NotificationEffects: Send + Sync + fmt::Debug {
     async fn notify(&self, notification: &Notification) -> Result<(), String>;
+
+    async fn deliver_expected_notice(
+        &self,
+        notification: &Notification,
+        deliver_pushover: bool,
+        deliver_webhook: bool,
+    ) -> Result<(bool, bool), String> {
+        self.notify(notification).await?;
+        Ok((deliver_pushover, deliver_webhook))
+    }
+
     async fn startup_pushover(&self, notification: &Notification) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug)]
 struct NativeNotifications {
     notifier: Notifier,
+}
+
+fn outcome_acknowledged(outcome: &DeliveryOutcome) -> bool {
+    matches!(
+        outcome,
+        DeliveryOutcome::Sent { .. } | DeliveryOutcome::Disabled(_)
+    )
 }
 
 #[async_trait]
@@ -371,6 +442,28 @@ impl NotificationEffects for NativeNotifications {
             return Err("both native notification sinks failed at the executor boundary".into());
         }
         Ok(())
+    }
+
+    async fn deliver_expected_notice(
+        &self,
+        notification: &Notification,
+        deliver_pushover: bool,
+        deliver_webhook: bool,
+    ) -> Result<(bool, bool), String> {
+        let notifier = self.notifier.clone();
+        let title = notification.title.clone();
+        let body = notification.body.clone();
+        let outcomes = tokio::task::spawn_blocking(move || {
+            let pushover = deliver_pushover.then(|| notifier.deliver_pushover(&title, &body));
+            let webhook = deliver_webhook.then(|| notifier.deliver_webhook(&title, &body));
+            (pushover, webhook)
+        })
+        .await
+        .map_err(|_| "expected notification executor failed".to_owned())?;
+        Ok((
+            outcomes.0.as_ref().is_none_or(outcome_acknowledged),
+            outcomes.1.as_ref().is_none_or(outcome_acknowledged),
+        ))
     }
 
     async fn startup_pushover(&self, notification: &Notification) -> Result<(), String> {
@@ -518,6 +611,17 @@ impl ProductionScanEngine {
     #[must_use]
     pub fn hostname(&self) -> &str {
         self.settings.hostname()
+    }
+
+    pub async fn deliver_expected_notice(
+        &self,
+        notification: &Notification,
+        deliver_pushover: bool,
+        deliver_webhook: bool,
+    ) -> Result<(bool, bool), String> {
+        self.notifications
+            .deliver_expected_notice(notification, deliver_pushover, deliver_webhook)
+            .await
     }
 
     #[must_use]
@@ -991,6 +1095,9 @@ fn string_array(value: &Value, path: &[&str]) -> Option<Vec<String>> {
         .map(|item| item.as_str().map(str::to_owned))
         .collect()
 }
+
+mod expected;
+pub use expected::ExpectedTickReport;
 
 #[cfg(test)]
 mod tests;

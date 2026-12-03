@@ -957,6 +957,17 @@ impl EffectsService {
 
 #[async_trait]
 impl LifecycleService for EffectsService {
+    async fn start_expected_container(
+        &self,
+        container_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<(), EngineError> {
+        tokio::time::timeout(timeout, self.engine.start_container(container_id))
+            .await
+            .map_err(|_| EngineError::recoverable("expected-container start timed out"))?
+            .map_err(lifecycle_engine_error)
+    }
+
     async fn prune(
         &self,
         request: PruneRequest,

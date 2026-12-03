@@ -18,7 +18,7 @@ use guerite_runtime::{
     ScanRequest, Scanner, Sleeper, TokioSleeper, connect_with_retry,
 };
 use guerite_scan::{Scan, ScanState};
-use guerite_state::{LoadIssueKind, StateFile, StateStore};
+use guerite_state::{ExpectedJournal, ExpectedStateStore, LoadIssueKind, StateFile, StateStore};
 use tokio::sync::Mutex;
 
 #[derive(Clone, Debug)]
@@ -44,8 +44,22 @@ impl<C, S> NativeRuntimeFactory<C, S> {
 pub struct ProductionScanner {
     engine: Arc<ProductionScanEngine>,
     settings: guerite_native::Settings,
-    state: Arc<Mutex<ScanState>>,
+    state: Arc<Mutex<OwnedRuntimeState>>,
     hostname: String,
+    expected: Option<ExpectedRuntime>,
+    expected_started: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[derive(Debug)]
+struct OwnedRuntimeState {
+    scan: ScanState,
+    expected: ExpectedJournal,
+}
+
+#[derive(Clone, Debug)]
+struct ExpectedRuntime {
+    config: guerite_native::ExpectedContainersConfig,
+    store: ExpectedStateStore,
 }
 
 impl fmt::Debug for ProductionScanner {
@@ -71,7 +85,7 @@ impl Scanner for ProductionScanner {
         let report = Scan::new(
             self.engine.as_ref(),
             &self.settings,
-            &mut state,
+            &mut state.scan,
             now,
             self.hostname.clone(),
         )
@@ -85,6 +99,19 @@ impl Scanner for ProductionScanner {
                 RuntimeError::Scan(error.message)
             }
         })?;
+        if self
+            .expected_started
+            .compare_exchange(
+                false,
+                true,
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            self.reconcile_expected_locked(&mut state, request.clock, request.cancellation.clone())
+                .await?;
+        }
         drop(state);
         Ok(RuntimeReport {
             entries: report.schedules,
@@ -97,12 +124,135 @@ impl Scanner for ProductionScanner {
             },
         })
     }
+
+    fn expected_poll_interval(&self) -> Option<std::time::Duration> {
+        self.expected
+            .as_ref()
+            .map(|expected| expected.config.poll_interval())
+    }
+
+    async fn expected_tick(&self, request: ScanRequest) -> Result<(), RuntimeError> {
+        let mut state = self.state.lock().await;
+        self.reconcile_expected_locked(&mut state, request.clock, request.cancellation)
+            .await?;
+        drop(state);
+        Ok(())
+    }
+}
+
+impl ProductionScanner {
+    async fn reconcile_expected_locked(
+        &self,
+        state: &mut OwnedRuntimeState,
+        clock: guerite_schedule::Clock,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> Result<(), RuntimeError> {
+        let Some(expected) = &self.expected else {
+            return Ok(());
+        };
+        let now = chrono::DateTime::from_timestamp(clock.unix_seconds, 0)
+            .ok_or_else(|| RuntimeError::Scan("expected clock is outside RFC 3339 range".into()))?;
+        let report = self
+            .engine
+            .reconcile_expected(
+                &expected.config,
+                &expected.store,
+                &mut state.expected,
+                now,
+                cancellation,
+            )
+            .await
+            .map_err(|error| RuntimeError::Scan(error.to_string()))?;
+        for warning in report.warnings {
+            tracing::warn!("{warning}");
+        }
+        let notices = state.expected.pending_notifications.clone();
+        let mut pushover_blocked = false;
+        let mut webhook_blocked = false;
+        for notice in notices {
+            let mut progress = state
+                .expected
+                .notification_progress
+                .get(&notice.id)
+                .copied()
+                .unwrap_or_default();
+            let deliver_pushover = !progress.pushover && !pushover_blocked;
+            let deliver_webhook = !progress.webhook && !webhook_blocked;
+            if !deliver_pushover && !deliver_webhook {
+                continue;
+            }
+            let notification = guerite_scan::Notification {
+                title: notice.title.clone(),
+                body: notice.body.clone(),
+            };
+            if deliver_pushover {
+                match self
+                    .engine
+                    .deliver_expected_notice(&notification, true, false)
+                    .await
+                {
+                    Ok((acknowledged, _)) => {
+                        progress.pushover = acknowledged;
+                        pushover_blocked = !acknowledged;
+                    }
+                    Err(error) => {
+                        pushover_blocked = true;
+                        tracing::warn!(%error, notice_id = %notice.id, sink = "pushover", "expected notification delivery failed; retained for retry");
+                    }
+                }
+                Self::persist_expected_notice_progress(expected, state, &notice.id, progress)?;
+            }
+            if deliver_webhook {
+                match self
+                    .engine
+                    .deliver_expected_notice(&notification, false, true)
+                    .await
+                {
+                    Ok((_, acknowledged)) => {
+                        progress.webhook = acknowledged;
+                        webhook_blocked = !acknowledged;
+                    }
+                    Err(error) => {
+                        webhook_blocked = true;
+                        tracing::warn!(%error, notice_id = %notice.id, sink = "webhook", "expected notification delivery failed; retained for retry");
+                    }
+                }
+                Self::persist_expected_notice_progress(expected, state, &notice.id, progress)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn persist_expected_notice_progress(
+        expected: &ExpectedRuntime,
+        state: &mut OwnedRuntimeState,
+        notice_id: &str,
+        progress: guerite_state::ExpectedDeliveryProgress,
+    ) -> Result<(), RuntimeError> {
+        let mut acknowledged = state.expected.clone();
+        acknowledged
+            .notification_progress
+            .insert(notice_id.to_owned(), progress);
+        if progress.pushover && progress.webhook {
+            acknowledged
+                .pending_notifications
+                .retain(|pending| pending.id != notice_id);
+            acknowledged.notification_progress.remove(notice_id);
+        }
+        expected
+            .store
+            .save(&acknowledged)
+            .map_err(|error| RuntimeError::Scan(error.to_string()))?;
+        state.expected = acknowledged;
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct AssemblyState {
-    state: Arc<Mutex<ScanState>>,
+    state: Arc<Mutex<OwnedRuntimeState>>,
     store: StateStore,
+    expected_store: Option<ExpectedStateStore>,
 }
 
 #[async_trait]
@@ -110,7 +260,7 @@ impl RuntimeState for AssemblyState {
     async fn persist_shutdown(&self) -> Result<(), RuntimeError> {
         let report = {
             let state = self.state.lock().await;
-            self.store.save_all(&state.monitor)
+            self.store.save_all(&state.scan.monitor)
         };
         if !report.is_ok() {
             return Err(RuntimeError::Scan(
@@ -122,13 +272,19 @@ impl RuntimeState for AssemblyState {
                     .join("; "),
             ));
         }
+        if let Some(expected_store) = &self.expected_store {
+            let state = self.state.lock().await;
+            expected_store
+                .save(&state.expected)
+                .map_err(|error| RuntimeError::Scan(error.to_string()))?;
+        }
         Ok(())
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct AuthoritativeEventGate {
-    state: Arc<Mutex<ScanState>>,
+    state: Arc<Mutex<OwnedRuntimeState>>,
     cooldown_seconds: i64,
 }
 
@@ -144,6 +300,7 @@ impl EventGate for AuthoritativeEventGate {
         // ordered while the gate waits for the next safe state boundary.
         let state = self.state.lock().await;
         state
+            .scan
             .monitor
             .action_gate(&observation.base_name, now, self.cooldown_seconds)
             .is_allowed()
@@ -162,9 +319,26 @@ where
         &self,
         context: AssemblyContext,
     ) -> Result<ProductionAssembly<Self::Scanner>, RuntimeError> {
-        let client = connect_with_retry(&context.settings, &self.connector, &self.sleeper).await?;
+        let expected_config = guerite_native::ExpectedContainersConfig::from_optional(
+            context.settings.expected_containers.as_deref(),
+        )
+        .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
         let paths = ProductionPaths::validate(&context.settings.state_file)
             .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
+        let expected = if let Some(config) = expected_config {
+            let store = ExpectedStateStore::from_primary(&paths.state.health_backoff)
+                .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
+            let journal = store.load().map_err(|error| {
+                RuntimeError::ProductionAssembly(format!(
+                    "refusing malformed expected-container journal {}: {error}",
+                    store.path().display()
+                ))
+            })?;
+            Some((config, store, journal))
+        } else {
+            None
+        };
+        let client = connect_with_retry(&context.settings, &self.connector, &self.sleeper).await?;
         let store = StateStore::new(paths.state);
         let load = store.load();
         for issue in &load.issues {
@@ -185,9 +359,15 @@ where
                 "state load issue"
             );
         }
-        let state = Arc::new(Mutex::new(ScanState {
-            monitor: load.state,
-            ..ScanState::default()
+        let state = Arc::new(Mutex::new(OwnedRuntimeState {
+            scan: ScanState {
+                monitor: load.state,
+                ..ScanState::default()
+            },
+            expected: expected
+                .as_ref()
+                .map(|(_, _, journal)| journal.clone())
+                .unwrap_or_default(),
         }));
         let effects = EffectsService::new(client.clone(), context.settings.clone(), store.clone())
             .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
@@ -196,15 +376,22 @@ where
                 .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
         let scanner_hostname = production.hostname().to_owned();
         let engine = Arc::new(production);
+        let expected_runtime = expected.as_ref().map(|(config, store, _)| ExpectedRuntime {
+            config: config.clone(),
+            store: store.clone(),
+        });
         let scanner = ProductionScanner {
             engine,
             settings: context.settings.clone(),
             state: state.clone(),
             hostname: scanner_hostname,
+            expected: expected_runtime,
+            expected_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
         let runtime_state: Arc<dyn RuntimeState> = Arc::new(AssemblyState {
             state: state.clone(),
             store,
+            expected_store: expected.map(|(_, store, _)| store),
         });
         let gate: Arc<dyn EventGate> = Arc::new(AuthoritativeEventGate {
             state,
@@ -227,7 +414,10 @@ mod tests {
 
     #[tokio::test]
     async fn event_gate_waits_for_scan_state_instead_of_dropping_event() {
-        let state = Arc::new(Mutex::new(ScanState::default()));
+        let state = Arc::new(Mutex::new(OwnedRuntimeState {
+            scan: ScanState::default(),
+            expected: ExpectedJournal::default(),
+        }));
         let held = state.clone().lock_owned().await;
         let gate = AuthoritativeEventGate {
             state: state.clone(),

@@ -29,6 +29,7 @@ guerite-schedule = { path = "../schedule" }
 guerite-state = { path = "../state" }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
 tracing = "0.1.44"
 
 [dev-dependencies]
@@ -36,8 +37,11 @@ bytes = "1.12.2"
 http-body-util = "0.1.5"
 hyper = { version = "1.8.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["server", "tokio"] }
+rustls = { version = "0.23.47", default-features = false, features = ["std", "ring", "tls12"] }
+rustls-pemfile = "2.2.0"
 serde_json = "1.0.154"
 tempfile = "3.23.0"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [lints.rust]
 unsafe_code = "forbid"

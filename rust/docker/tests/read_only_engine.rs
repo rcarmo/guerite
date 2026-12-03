@@ -209,18 +209,28 @@ async fn handle(
     let response = match path.as_str() {
         "/containers/json" => {
             tokio::time::sleep(state.list_delay).await;
-            json_response(
-                StatusCode::OK,
-                json!([{
-                    "Id": "container-123",
-                    "Image": "example/app:latest",
-                    "ImageID": "sha256:image-123",
-                    "Names": ["/app"],
-                    "State": "running",
-                    "Status": "Up 5 minutes",
-                    "Labels": {"guerite.update": "*"}
-                }]),
-            )
+            let running = json!({
+                "Id": "container-123",
+                "Image": "example/app:latest",
+                "ImageID": "sha256:image-123",
+                "Names": ["/app"],
+                "State": "running",
+                "Status": "Up 5 minutes",
+                "Labels": {"guerite.update": "*"}
+            });
+            let mut containers = vec![running];
+            if query_value(&request_uri, "all").as_deref() == Some("true") {
+                containers.push(json!({
+                    "Id": "stopped-123",
+                    "Image": "example/worker:latest",
+                    "ImageID": "sha256:worker-123",
+                    "Names": ["/worker"],
+                    "State": "exited",
+                    "Status": "Exited (0) 2 minutes ago",
+                    "Labels": {"guerite.expected": "true"}
+                }));
+            }
+            json_response(StatusCode::OK, Value::Array(containers))
         }
         "/containers/container-123/json" => json_response(
             StatusCode::OK,
@@ -299,7 +309,8 @@ async fn mutation_response(
                 json!({"Id": "created-id", "Warnings": []}),
             )
         }
-        (Method::DELETE, "/containers/container-123") => {
+        (Method::DELETE, "/containers/container-123")
+        | (Method::POST, "/containers/stopped-123/start") => {
             json_response(StatusCode::NO_CONTENT, Value::Null)
         }
         (Method::POST, "/images/create") => Response::builder()
@@ -492,6 +503,29 @@ async fn tcp_reads_are_typed_filtered_and_negotiated() {
     let filters = query_value(list_request, "filters").expect("filters query");
     let parsed: Value = serde_json::from_str(&filters).expect("JSON filters");
     assert_eq!(parsed, json!({"label": ["guerite.update"]}));
+}
+
+#[tokio::test]
+async fn all_container_listing_preserves_stopped_expected_targets() {
+    let fake = FakeServer::tcp(EngineState::default()).await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+
+    let containers = tokio::time::timeout(
+        Duration::from_secs(1),
+        client.list_containers(ListOptions::all()),
+    )
+    .await
+    .expect("bounded all-container list")
+    .expect("list stopped and running containers");
+
+    assert_eq!(containers.len(), 2);
+    assert_eq!(containers[0].state, "running");
+    assert_eq!(containers[1].id, "stopped-123");
+    assert_eq!(containers[1].state, "exited");
+    assert_eq!(containers[1].labels["guerite.expected"], "true");
+    assert!(fake.requests().iter().any(|uri| {
+        uri.contains("/containers/json") && query_value(uri, "all").as_deref() == Some("true")
+    }));
 }
 
 #[cfg(unix)]
@@ -743,6 +777,34 @@ async fn raw_mutations_create_pull_prune_delete_and_custom_timeout_share_transpo
     );
     assert!(requests.iter().any(|uri| uri.contains("/images/prune")));
     assert!(requests.iter().any(|uri| uri.contains("force=true")));
+}
+
+#[tokio::test]
+async fn raw_start_uses_exact_versioned_endpoint_once_with_bounded_timeout() {
+    let fake = FakeServer::tcp(EngineState::default()).await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+
+    let response = tokio::time::timeout(
+        Duration::from_secs(1),
+        client.request_raw(
+            RawRequest::post("/containers/stopped-123/start", Value::Null)
+                .with_timeout(Duration::from_millis(250)),
+        ),
+    )
+    .await
+    .expect("raw start is bounded")
+    .expect("start succeeds");
+
+    assert_eq!(response.status, StatusCode::NO_CONTENT.as_u16());
+    let start_requests: Vec<_> = fake
+        .requests()
+        .into_iter()
+        .filter(|uri| uri.ends_with("/containers/stopped-123/start"))
+        .collect();
+    assert_eq!(
+        start_requests,
+        ["/v1.47/containers/stopped-123/start".to_owned()]
+    );
 }
 
 #[tokio::test]

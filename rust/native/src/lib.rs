@@ -2,7 +2,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::fmt;
 
+pub mod expected;
 pub mod monitor;
+
+pub use expected::{ExpectedConfigurationError, ExpectedContainer, ExpectedContainersConfig};
 
 pub const DEFAULT_UPDATE_LABEL: &str = "guerite.update";
 pub const DEFAULT_RESTART_LABEL: &str = "guerite.restart";
@@ -109,6 +112,7 @@ pub struct Settings {
     pub http_api_token: Option<String>,
     pub http_api_metrics: bool,
     pub run_once: bool,
+    pub expected_containers: Option<String>,
 }
 
 impl fmt::Debug for Settings {
@@ -186,6 +190,7 @@ impl Default for Settings {
             http_api_token: None,
             http_api_metrics: false,
             run_once: DEFAULT_RUN_ONCE,
+            expected_containers: None,
         }
     }
 }
@@ -276,6 +281,7 @@ const ENVIRONMENT_KEYS: &[&str] = &[
     "GUERITE_HTTP_API_TOKEN",
     "GUERITE_HTTP_API_METRICS",
     "GUERITE_RUN_ONCE",
+    "GUERITE_EXPECTED_CONTAINERS",
 ];
 
 impl ProcessEnvironment {
@@ -447,6 +453,7 @@ pub fn load_settings_from(environment: &impl Environment) -> Settings {
         http_api_token: env_str(environment, "GUERITE_HTTP_API_TOKEN", None),
         http_api_metrics: env_bool(environment, "GUERITE_HTTP_API_METRICS", false),
         run_once: env_bool(environment, "GUERITE_RUN_ONCE", DEFAULT_RUN_ONCE),
+        expected_containers: env_str(environment, "GUERITE_EXPECTED_CONTAINERS", None),
     }
 }
 

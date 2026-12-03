@@ -4,12 +4,17 @@
 //! environment, or clock access. Callers provide both the state-file path and every
 //! time used by a policy decision.
 
+mod expected;
 mod persistence;
 mod policy;
 mod recovery;
 mod state;
 
 pub use chrono::{DateTime, Duration, Utc};
+pub use expected::{
+    EXPECTED_STATE_VERSION, ExpectedCondition, ExpectedDeliveryProgress, ExpectedJournal,
+    ExpectedNotice, ExpectedStartAttempt, ExpectedStateStore, ExpectedTargetState,
+};
 pub use persistence::{
     FileOperations, HealthFileCreation, LoadIssue, LoadIssueKind, LoadReport, OsFileOperations,
     SaveIssue, SaveReport, StateFile, StatePaths, StateStore, atomic_write_json,

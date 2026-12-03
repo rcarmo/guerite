@@ -74,6 +74,15 @@ impl ScanRequest {
 #[async_trait]
 pub trait Scanner: Send + Sync {
     async fn scan(&self, request: ScanRequest) -> Result<ScanReport, RuntimeError>;
+
+    fn expected_poll_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    async fn expected_tick(&self, request: ScanRequest) -> Result<(), RuntimeError> {
+        let _ = request;
+        Ok(())
+    }
 }
 
 /// Explicit connector permits private-socket tests and bounded retry policy checks.
@@ -156,6 +165,8 @@ pub enum RuntimeError {
     Signal(std::io::Error),
     #[error("production ScanEngine assembly is unavailable: {0}")]
     ProductionAssembly(String),
+    #[error("invalid expected-container configuration: {0}")]
+    ExpectedConfiguration(String),
     #[error("shutdown exceeded {seconds} seconds")]
     ShutdownTimeout { seconds: u64 },
     #[error("scanner stopped cooperatively before completing its journaled work")]
@@ -175,6 +186,19 @@ pub fn load_settings() -> Result<Settings, RuntimeError> {
 /// native host so `--check` cannot approve a plaintext downgrade.
 pub fn validate_configuration(settings: &Settings) -> Result<(), RuntimeError> {
     docker_client_options(settings)?;
+    if let Err(error) = guerite_native::ExpectedContainersConfig::from_optional(
+        settings.expected_containers.as_deref(),
+    ) {
+        return Err(RuntimeError::ExpectedConfiguration(error.to_string()));
+    }
+    if settings
+        .expected_containers
+        .as_deref()
+        .is_some_and(|raw| !raw.trim().is_empty())
+    {
+        guerite_state::ExpectedStateStore::from_primary(&settings.state_file)
+            .map_err(|error| RuntimeError::ExpectedConfiguration(error.to_string()))?;
+    }
     if settings.http_api_enabled {
         u16::try_from(settings.http_api_port)
             .map_err(|_| RuntimeError::HttpPort(settings.http_api_port))?;
@@ -790,6 +814,9 @@ where
             return Ok(());
         }
         let mut reason = TriggerReason::Startup;
+        let expected_interval = self.scanner.expected_poll_interval();
+        let mut expected_next =
+            expected_interval.map(|interval| tokio::time::Instant::now() + interval);
         loop {
             let clock = self.clock.now();
             let report = match self.scan_once(reason.clone(), clock.clone()).await {
@@ -812,9 +839,39 @@ where
             )?;
             let delay = wake_delay(&wakeup, self.clock.now())?;
             tracing::info!(next = %wakeup.clock.iso8601, sleep_seconds = delay.as_secs(), "Next check");
-            reason = tokio::select! {
-                () = self.cancellation.cancelled() => return Ok(()),
-                reason = self.triggers.reason(tokio::time::sleep(delay)) => reason,
+            reason = loop {
+                let remaining = wake_delay(&wakeup, self.clock.now())?;
+                tokio::select! {
+                    biased;
+                    () = self.cancellation.cancelled() => return Ok(()),
+                    () = async {
+                        if let Some(due) = expected_next {
+                            tokio::time::sleep_until(due).await;
+                        } else {
+                            std::future::pending::<()>().await;
+                        }
+                    } => {
+                        let request = ScanRequest {
+                            reason: TriggerReason::Schedule,
+                            clock: self.clock.now(),
+                            cancellation: self.cancellation.clone(),
+                            mutation_journaled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                        };
+                        tokio::select! {
+                            biased;
+                            () = self.cancellation.cancelled() => return Ok(()),
+                            result = self.scanner.expected_tick(request) => result?,
+                        }
+                        if let (Some(interval), Some(previous)) =
+                            (expected_interval, expected_next.take())
+                        {
+                            let now = tokio::time::Instant::now();
+                            let next = previous + interval;
+                            expected_next = Some(if next <= now { now + interval } else { next });
+                        }
+                    }
+                    reason = self.triggers.reason(tokio::time::sleep(remaining)) => break reason,
+                }
             };
         }
     }

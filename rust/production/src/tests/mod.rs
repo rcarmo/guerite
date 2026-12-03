@@ -68,6 +68,10 @@ impl FakeDocker {
 
 #[async_trait]
 impl DockerEffects for FakeDocker {
+    async fn list_all(&self) -> Result<Vec<guerite_docker::ContainerSummary>, String> {
+        Ok(self.summaries.clone())
+    }
+
     async fn list(&self, _label: &str) -> Result<Vec<guerite_docker::ContainerSummary>, String> {
         Ok(self.summaries.clone())
     }

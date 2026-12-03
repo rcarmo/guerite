@@ -1011,6 +1011,24 @@ async fn partial_recovery_failure_marks_persisted_state_failed_after_real_effect
 }
 
 #[tokio::test]
+async fn expected_recovery_starts_only_the_existing_exact_id() {
+    let fake = FakeMutation::default();
+    let temp = tempfile::tempdir().expect("temp");
+    let service = service(&fake, store(&temp));
+
+    service
+        .start_expected_container("stable-existing-id", Duration::from_secs(2))
+        .await
+        .expect("bounded exact-ID start");
+
+    let requests = requests(&fake);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, http::Method::POST);
+    assert_eq!(requests[0].path, "/containers/stable-existing-id/start");
+    assert!(requests[0].body.is_none());
+}
+
+#[tokio::test]
 async fn held_replacement_journal_rejects_new_upgrade_before_any_docker_mutation() {
     let fake = FakeMutation::default();
     let temp = tempfile::tempdir().expect("temp");
