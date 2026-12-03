@@ -65,6 +65,33 @@ fn host_config_invalid_shapes_fail_with_destination_context() {
 }
 
 #[test]
+fn inspect_volume_rejects_a_bind_mount_or_conflicting_legacy_bind_mode() {
+    for (host, expected_reason) in [
+        (
+            json!({"Mounts": [{"Type": "bind", "Source": "/srv/data", "Target": "/data"}]}),
+            "inspect volume conflicts with a non-volume HostConfig mount",
+        ),
+        (
+            json!({"Binds": ["data-volume:/data:ro"]}),
+            "HostConfig.Binds and inspect Mount disagree about read-only state",
+        ),
+    ] {
+        let attrs = json!({
+            "Config": {"Volumes": {"/data": {}}},
+            "HostConfig": host,
+            "Mounts": [{"Type": "volume", "Name": "data-volume", "Destination": "/data", "RW": true}]
+        });
+        assert_eq!(
+            build_error(&attrs),
+            CreateConfigError::UnsafeVolume {
+                destination: "/data".into(),
+                reason: expected_reason.into(),
+            }
+        );
+    }
+}
+
+#[test]
 fn duplicate_or_conflicting_host_mounts_reject_ambiguous_identity() {
     let duplicate = json!({
         "Config": {"Volumes": {"/data": {}}},

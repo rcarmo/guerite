@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use guerite_docker::{DockerError, MutationEngine, RawRequest, RawResponse};
-use guerite_effects::{DetachedHookOutcome, EffectsService};
-use guerite_lifecycle::ContainerInspection;
+use guerite_docker_lifecycle::CreateMaterializer;
+use guerite_effects::{DetachedHookOutcome, DockerCreateMaterializer, EffectsService};
+use guerite_lifecycle::{ContainerInspection, CreateContainerRequest, NetworkAttachment};
 use guerite_native::Settings;
 use guerite_production::{LifecycleInvocation, LifecycleService};
 use guerite_scan::{ActionKind, ActionRequest, HookRequest, PruneRequest, ScanContainer};
@@ -349,6 +350,52 @@ async fn cancelling_upgrade_future_keeps_authoritative_state_intact_and_persists
         state_store.load().state.upgrades["old-id"].status,
         "in-progress"
     );
+}
+
+#[test]
+fn create_materialization_keeps_endpoint_settings_at_the_negotiated_api_version() {
+    let source = inspection();
+    let request = CreateContainerRequest {
+        image: "example/app:new".into(),
+        name: "app".into(),
+        config: source.config,
+        host_config: source.host_config,
+        networks: vec![NetworkAttachment {
+            network: "bridge".into(),
+            aliases: Some(vec!["app-alias".into()]),
+            links: Some(BTreeMap::from([("db".into(), "cache".into())])),
+            ipv4_address: Some("192.0.2.10".into()),
+            ipv6_address: Some("2001:db8::10".into()),
+            link_local_ips: vec!["169.254.2.5".into()],
+            driver_opts: BTreeMap::from([("example.option".into(), "fixture-value".into())]),
+            mac_address: Some("02:00:00:00:00:10".into()),
+            priority: Some(5),
+        }],
+        source_has_shell_config: false,
+    };
+    for api in ["1.47", "1.48"] {
+        let materialized = DockerCreateMaterializer::new(api)
+            .materialize(&request)
+            .expect("preserve explicit endpoint configuration");
+        let mut endpoint = json!({
+            "Aliases": ["app-alias"],
+            "Links": ["/db:cache"],
+            "IPAMConfig": {
+                "IPv4Address": "192.0.2.10",
+                "IPv6Address": "2001:db8::10",
+                "LinkLocalIPs": ["169.254.2.5"],
+            },
+            "DriverOpts": {"example.option": "fixture-value"},
+            "MacAddress": "02:00:00:00:00:10",
+        });
+        if api == "1.48" {
+            endpoint["GwPriority"] = json!(5);
+        }
+        assert_eq!(
+            materialized.body["NetworkingConfig"]["EndpointsConfig"]["bridge"], endpoint,
+            "Engine API {api}"
+        );
+    }
 }
 
 #[tokio::test]
