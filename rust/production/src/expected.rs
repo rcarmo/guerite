@@ -1108,6 +1108,21 @@ mod tests {
         })
     }
 
+    fn labelled_inspection_with_readiness(
+        notify: &str,
+        restart: &str,
+        running: bool,
+        health: Option<&str>,
+    ) -> Value {
+        let status = if running { "running" } else { "exited" };
+        let mut value = inspection(running, health, status);
+        value["Config"]["Labels"] = json!({
+            EXPECTED_NOTIFY_LABEL: notify,
+            EXPECTED_RESTART_LABEL: restart,
+        });
+        value
+    }
+
     fn labelled_inspection(notify: &str, restart: &str) -> Value {
         let mut value = inspection(false, Some("unhealthy"), "exited");
         value["Config"]["Labels"] = json!({
@@ -1808,6 +1823,202 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn stale_restart_summary_requires_current_exact_restart_label() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let unlabeled = inspection(false, Some("unhealthy"), "exited");
+        let labelled = labelled_inspection("false", "true");
+        let healthy = labelled_inspection_with_readiness("true", "true", true, Some("healthy"));
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![labelled_summary("false", "true")]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(unlabeled.clone()),
+                Ok(unlabeled),
+                Ok(labelled.clone()),
+                Ok(labelled),
+                Ok(healthy),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = ExpectedContainersConfig::parse("{}").expect("label watcher");
+        let mut journal = ExpectedJournal::default();
+        for second in [100, 221] {
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(second, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("unlabeled exact inspect");
+        }
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        let report = engine
+            .reconcile_expected(
+                &config,
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(222, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("fresh restart grant");
+        assert_eq!(starts.load(Ordering::Acquire), 1);
+        assert_eq!(report.notifications, Vec::<Notification>::new());
+    }
+
+    #[tokio::test]
+    async fn remembered_enrollment_cannot_restart_unlabeled_replacement() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let mut replacement = summary();
+        replacement.id = "replacement-id".into();
+        replacement.labels.clear();
+        let mut inspect = inspection(false, Some("unhealthy"), "exited");
+        inspect["Id"] = json!("replacement-id");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![replacement]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(inspect.clone()),
+                Ok(inspect),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let mut journal = ExpectedJournal::default();
+        journal.targets.insert(
+            "memento".into(),
+            ExpectedTargetState {
+                label_notify: Some(false),
+                label_restart: Some(true),
+                restart_override: Some(true),
+                outage_started_at: Some(0),
+                container_id: Some("old-id".into()),
+                ..ExpectedTargetState::default()
+            },
+        );
+        sidecar
+            .save(&journal)
+            .expect("persist remembered enrollment");
+        journal = sidecar.load().expect("reload remembered enrollment");
+        let report = engine
+            .reconcile_expected(
+                &ExpectedContainersConfig::parse("{}").expect("labels-only"),
+                &sidecar,
+                &mut journal,
+                DateTime::from_timestamp(221, 0).unwrap(),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("replacement observed");
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        assert_eq!(report.notifications, Vec::<Notification>::new());
+        assert_eq!(journal.targets["memento"].label_restart, None);
+        assert_eq!(
+            journal.targets["memento"].container_id.as_deref(),
+            Some("replacement-id")
+        );
+        assert_eq!(journal.targets["memento"].attempt_count, 0);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .all(|warning| !warning.contains("no inspection queued"))
+        );
+    }
+
+    #[tokio::test]
+    async fn fresh_prestart_revocation_cannot_dispatch_engine_start() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let labelled = labelled_inspection("false", "true");
+        let unlabeled = inspection(false, Some("unhealthy"), "exited");
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![labelled_summary("false", "true")]))),
+            inspections: Arc::new(Mutex::new(VecDeque::from([
+                Ok(labelled.clone()),
+                Ok(labelled),
+                Ok(unlabeled),
+            ]))),
+        };
+        let (engine, starts) = engine(docker, sidecar.clone());
+        let config = ExpectedContainersConfig::parse("{}").expect("label watcher");
+        let mut journal = ExpectedJournal::default();
+        for second in [100, 221] {
+            engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(second, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("pre-start revocation");
+        }
+        assert_eq!(starts.load(Ordering::Acquire), 0);
+        assert_eq!(journal.targets["memento"].attempt_count, 0);
+        assert_eq!(journal.targets["memento"].attempt_in_flight, None);
+    }
+
+    #[tokio::test]
+    async fn restart_only_exhaustion_never_creates_durable_notices() {
+        let directory = tempfile::tempdir().expect("temp");
+        let sidecar =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("sidecar");
+        let stopped = labelled_inspection("false", "true");
+        let mut inspections = VecDeque::new();
+        inspections.push_back(Ok(stopped.clone()));
+        for _ in 0..2 {
+            inspections.extend([
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+                Ok(stopped.clone()),
+            ]);
+        }
+        inspections.push_back(Ok(stopped));
+        let docker = FakeDocker {
+            summaries: Arc::new(Mutex::new(Ok(vec![labelled_summary("false", "true")]))),
+            inspections: Arc::new(Mutex::new(inspections)),
+        };
+        let (engine, starts) = engine_with_start_result(docker, sidecar.clone(), true);
+        let config = ExpectedContainersConfig::parse(
+            r#"{"start_attempt_limit":2,"start_backoff_seconds":5}"#,
+        )
+        .expect("restart-only watcher");
+        let mut journal = ExpectedJournal::default();
+        for second in [100, 221, 227, 233] {
+            let report = engine
+                .reconcile_expected(
+                    &config,
+                    &sidecar,
+                    &mut journal,
+                    DateTime::from_timestamp(second, 0).unwrap(),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("bounded restart-only attempt");
+            assert_eq!(report.notifications, Vec::<Notification>::new());
+            assert_eq!(
+                journal.pending_notifications,
+                Vec::<guerite_state::ExpectedNotice>::new()
+            );
+            assert_eq!(
+                sidecar.load().unwrap().pending_notifications,
+                Vec::<guerite_state::ExpectedNotice>::new()
+            );
+        }
+        assert_eq!(starts.load(Ordering::Acquire), 2);
+        assert_eq!(journal.targets["memento"].attempt_count, 2);
+        assert!(journal.targets["memento"].exhaustion_claimed);
+        assert!(sidecar.load().unwrap().targets["memento"].exhaustion_claimed);
     }
 
     #[tokio::test]
