@@ -1011,6 +1011,152 @@ async fn partial_recovery_failure_marks_persisted_state_failed_after_real_effect
 }
 
 #[tokio::test]
+async fn held_replacement_journal_rejects_new_upgrade_before_any_docker_mutation() {
+    let fake = FakeMutation::default();
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    let service = service(&fake, state_store);
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:held".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::minutes(1)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("held-replacement".into()),
+            old_temp_name: Some("app-guerite-old-held-123".into()),
+            replacement_temp_name: Some("app-guerite-new-held-123".into()),
+        },
+    );
+    let original = state.clone();
+    let mut request = action(ActionKind::Update);
+    request.notify = true;
+    request.target_image_id = Some("sha256:different-target".into());
+
+    let outcome = service
+        .action(
+            LifecycleInvocation {
+                request,
+                inspection: inspection(),
+            },
+            &mut state,
+        )
+        .await
+        .expect("journal refusal is represented by action outcome");
+
+    assert!(!outcome.succeeded);
+    assert_eq!(state, original, "held lineage must not be overwritten");
+    assert!(
+        outcome
+            .event_log
+            .iter()
+            .any(|entry| entry.contains("unresolved replacement identity")),
+        "action outcome: {:?}",
+        outcome.event_log
+    );
+    assert!(
+        requests(&fake)
+            .iter()
+            .all(|request| request.method == http::Method::GET),
+        "journal refusal must precede create/rename/stop/start/delete"
+    );
+}
+
+#[tokio::test]
+async fn proven_cleanup_save_failure_is_reported_and_same_process_retry_does_not_repeat_delete() {
+    let fake = FakeMutation::default();
+    let old_temp = "app-guerite-old-old-id";
+    let new_temp = "app-guerite-new-old-id";
+    fake.inspections.lock().expect("inspect").insert(
+        "old-id".into(),
+        json!({
+            "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
+            "Created": "2020-01-01T00:00:00Z", "Config": {"Labels": {}},
+            "State": {"Running": false}
+        }),
+    );
+    fake.reinspection_overrides
+        .lock()
+        .expect("overrides")
+        .insert(
+            "old-id".into(),
+            json!({
+                "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+                "Created": "2020-01-01T00:00:00Z",
+                "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
+                "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
+            }),
+        );
+    fake.inspections.lock().expect("inspect").insert(
+        "replacement-id".into(),
+        json!({
+            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+            "Created": "2020-01-01T00:00:01Z", "Config": {"Labels": {}},
+            "State": {"Running": false, "Status": "exited"}
+        }),
+    );
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    std::fs::create_dir(&state_store.paths().upgrades).expect("make upgrade save fail");
+    let service = service(&fake, state_store);
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some(old_temp.into()),
+            replacement_temp_name: Some(new_temp.into()),
+        },
+    );
+
+    let error = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect_err("terminal journal save failure is surfaced");
+    assert!(!error.recoverable);
+    assert!(error.message.contains("proven cleanup save"));
+    let after_failure = requests(&fake);
+    assert_eq!(
+        after_failure
+            .iter()
+            .filter(|request| {
+                request.method == http::Method::DELETE
+                    && request.path == "/containers/replacement-id"
+            })
+            .count(),
+        1
+    );
+
+    assert!(
+        state.upgrades.is_empty(),
+        "proven cleanup must leave no journal"
+    );
+    let retry = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("same-process retry uses the empty authoritative state");
+    assert_eq!(retry, [] as [String; 0]);
+    assert_eq!(
+        requests(&fake)
+            .iter()
+            .filter(|request| {
+                request.method == http::Method::DELETE
+                    && request.path == "/containers/replacement-id"
+            })
+            .count(),
+        1,
+        "same-process retry must not repeat the proved non-force delete"
+    );
+}
+
+#[tokio::test]
 async fn proven_replacement_cleanup_restores_old_then_deletes_exact_stopped_new_nonforce() {
     let fake = FakeMutation::default();
     let old_temp = "app-guerite-old-old-id";
@@ -1241,7 +1387,7 @@ async fn complete_evidence_with_drift_or_unhealthy_old_never_deletes_replacement
 }
 
 #[tokio::test]
-async fn unresolved_hold_notification_is_opt_in_and_once() {
+async fn unresolved_legacy_snapshots_hold_once_per_identity_without_mutation() {
     let fake = FakeMutation::default();
     let temp = tempfile::tempdir().expect("temp");
     let settings = guerite_native::Settings::default();
@@ -1249,21 +1395,25 @@ async fn unresolved_hold_notification_is_opt_in_and_once() {
         EffectsService::from_transport(Arc::new(fake.clone()), "1.47", settings, store(&temp))
             .expect("service");
     let mut state = MonitorState::default();
-    state.upgrades.insert(
-        "legacy-id".into(),
-        UpgradeState {
-            status: "in-progress".into(),
-            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
-            base_name: Some("legacy".into()),
-            ..UpgradeState::default()
-        },
-    );
+    for id in ["legacy-one", "legacy-two"] {
+        state.upgrades.insert(
+            id.into(),
+            UpgradeState {
+                status: "in-progress".into(),
+                started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+                base_name: Some(id.into()),
+                ..UpgradeState::default()
+            },
+        );
+    }
 
     let first = service
         .recover("stalled-upgrades", &mut state)
         .await
         .expect("held once");
-    assert_eq!(first.len(), 1);
+    assert_eq!(first.len(), 2);
+    assert!(state.upgrade_notified.contains("legacy-one"));
+    assert!(state.upgrade_notified.contains("legacy-two"));
     let second = service
         .recover("stalled-upgrades", &mut state)
         .await
@@ -1283,7 +1433,14 @@ async fn unresolved_hold_notification_is_opt_in_and_once() {
             .expect("silent hold"),
         [] as [String; 0]
     );
-    assert!(!state.upgrade_notified.contains("legacy-id"));
+    assert!(!state.upgrade_notified.contains("legacy-one"));
+    assert!(!state.upgrade_notified.contains("legacy-two"));
+    assert!(
+        requests(&fake)
+            .iter()
+            .all(|request| request.method == http::Method::GET),
+        "legacy missing snapshots must never reach mutation endpoints"
+    );
 }
 
 #[tokio::test]

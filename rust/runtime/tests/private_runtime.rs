@@ -1,6 +1,7 @@
 use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -14,6 +15,7 @@ use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 struct FakeDocker {
@@ -55,6 +57,112 @@ impl Drop for FakeDocker {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[derive(Clone)]
+struct ReconnectState {
+    requests: Arc<Mutex<Vec<String>>>,
+    event_requests: Arc<AtomicUsize>,
+    changed: Arc<Notify>,
+}
+
+struct ReconnectDocker {
+    endpoint: String,
+    state: ReconnectState,
+    task: JoinHandle<()>,
+}
+
+impl ReconnectDocker {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let state = ReconnectState {
+            requests: Arc::new(Mutex::new(Vec::new())),
+            event_requests: Arc::new(AtomicUsize::new(0)),
+            changed: Arc::new(Notify::new()),
+        };
+        let task_state = state.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let connection_state = task_state.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |request: Request<Incoming>| {
+                        handle_reconnect(request, connection_state.clone())
+                    });
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .serve_connection(io, service)
+                        .await;
+                });
+            }
+        });
+        Self {
+            endpoint,
+            state,
+            task,
+        }
+    }
+
+    async fn wait_for_event_requests(&self, count: usize) {
+        tokio::time::timeout(Duration::from_secs(7), async {
+            loop {
+                let observed = self.state.changed.notified();
+                if self.state.event_requests.load(Ordering::Acquire) >= count {
+                    return;
+                }
+                observed.await;
+            }
+        })
+        .await
+        .expect("event stream reconnect");
+    }
+}
+
+impl Drop for ReconnectDocker {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn handle_reconnect(
+    request: Request<Incoming>,
+    state: ReconnectState,
+) -> Result<Response<Full<Bytes>>, Infallible> {
+    let path = request.uri().path().to_owned();
+    state.requests.lock().unwrap().push(path.clone());
+    let (status, body) = if path == "/version" {
+        (
+            StatusCode::OK,
+            serde_json::json!({
+                "Version": "27.0.0-test",
+                "ApiVersion": "1.47",
+                "MinAPIVersion": "1.24",
+                "Os": "linux",
+                "Arch": "amd64"
+            })
+            .to_string(),
+        )
+    } else if path.contains("/events") {
+        let ordinal = state.event_requests.fetch_add(1, Ordering::AcqRel) + 1;
+        state.changed.notify_waiters();
+        let event = r#"{"Type":"container","Action":"start","id":"abc123","Actor":{"ID":"abc123","Attributes":{"name":"api","guerite.update":"*/5 * * * *"}}}"#;
+        (
+            StatusCode::OK,
+            if ordinal == 1 {
+                String::new()
+            } else {
+                format!("{event}\n{event}\n")
+            },
+        )
+    } else {
+        (StatusCode::NOT_FOUND, "{}".to_owned())
+    };
+    Ok(Response::builder()
+        .status(status)
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .unwrap())
 }
 
 async fn handle_docker(
@@ -202,6 +310,90 @@ async fn docker_event_supervision_coalesces_private_event() {
         .unwrap();
     cancellation.cancel();
     task.await.unwrap();
+}
+
+#[tokio::test]
+async fn event_stream_eof_reconnects_and_coalesces_exactly_one_wake() {
+    use guerite_runtime::{
+        EventGate, EventObservation, RuntimeTriggers, spawn_event_listener_with_gate,
+    };
+    use tokio_util::sync::CancellationToken;
+
+    #[derive(Debug)]
+    struct CountingGate {
+        allowed: Arc<AtomicUsize>,
+        complete: Arc<Notify>,
+    }
+
+    #[async_trait::async_trait]
+    impl EventGate for CountingGate {
+        async fn allows(&self, _observation: &EventObservation) -> bool {
+            if self.allowed.fetch_add(1, Ordering::AcqRel) + 1 == 2 {
+                self.complete.notify_waiters();
+            }
+            true
+        }
+    }
+
+    let docker = ReconnectDocker::start().await;
+    let settings = Settings {
+        docker_host: docker.endpoint.clone(),
+        ..Settings::default()
+    };
+    let client = connect_with_retry(&settings, &RealDockerConnector, &NeverSleeper)
+        .await
+        .unwrap();
+    let allowed = Arc::new(AtomicUsize::new(0));
+    let complete = Arc::new(Notify::new());
+    let triggers = RuntimeTriggers::new();
+    let cancellation = CancellationToken::new();
+    let task = spawn_event_listener_with_gate(
+        client,
+        settings,
+        triggers.clone(),
+        cancellation.clone(),
+        Arc::new(CountingGate {
+            allowed: allowed.clone(),
+            complete: complete.clone(),
+        }),
+    );
+
+    docker.wait_for_event_requests(1).await;
+    docker.wait_for_event_requests(2).await;
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let completed = complete.notified();
+            if allowed.load(Ordering::Acquire) == 2 {
+                break;
+            }
+            completed.await;
+        }
+    })
+    .await
+    .expect("both events reached the gate");
+    tokio::time::timeout(Duration::from_secs(1), triggers.docker_sink().wait())
+        .await
+        .expect("one coalesced wake");
+
+    assert_eq!(docker.state.event_requests.load(Ordering::Acquire), 2);
+    assert_eq!(allowed.load(Ordering::Acquire), 2);
+    assert!(!triggers.docker_sink().is_pending());
+    {
+        let requests = docker.state.requests.lock().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|path| path.contains("/events"))
+                .count(),
+            2
+        );
+    }
+
+    cancellation.cancel();
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("bounded event listener cancellation")
+        .expect("event listener task");
 }
 
 #[tokio::test]

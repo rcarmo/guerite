@@ -288,6 +288,41 @@ async fn splits_image_references_like_docker_sdk() {
 }
 
 #[tokio::test]
+async fn rejects_non_object_or_mismatched_inspect_id_before_serializing_scan_container() {
+    let error = map_container_inspection(&serde_json::json!([])).expect_err("root must be object");
+    assert!(error.message.contains("expected object"));
+
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, mut docker, _, _, _) = engine(directory.path());
+    docker.inspections.insert(
+        "sha256:container-raw".into(),
+        serde_json::json!({
+            "Id": "different-id",
+            "Name": "/api",
+            "Config": {},
+            "HostConfig": {},
+            "State": {"Running": true},
+            "Mounts": [],
+            "NetworkSettings": {"Networks": {}}
+        }),
+    );
+    let docker = Arc::new(docker);
+    let production = ProductionScanEngine::from_parts(
+        engine.settings.clone(),
+        docker.clone(),
+        Arc::new(FakeNotifications::default()),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+    let error = production
+        .list_by_label("guerite.update")
+        .await
+        .expect_err("mismatched ID");
+    assert!(!error.recoverable);
+    assert!(error.message.contains("differs from listed ID"));
+}
+
+#[tokio::test]
 async fn maps_real_docker_shapes_and_preserves_raw_ids() {
     let directory = tempfile::tempdir().expect("tempdir");
     let (engine, _, _, _, _) = engine(directory.path());
@@ -680,6 +715,41 @@ async fn startup_appends_prune_and_falls_back_to_utc() {
             .expect("notification")
             .body
             .ends_with("today 13:30 (prune)")
+    );
+}
+
+#[tokio::test]
+async fn startup_respects_invalid_crons_and_disabled_startup_event() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut configured = settings(directory.path());
+    configured.notifications = BTreeSet::from(["update".into()]);
+    let notifications = FakeNotifications::default();
+    let engine = ProductionScanEngine::from_parts(
+        ProductionSettings::new(configured).expect("settings"),
+        Arc::new(FakeDocker::one_container()),
+        Arc::new(notifications.clone()),
+        Arc::new(FakeState::default()),
+        Arc::new(FakeLifecycle::default()),
+    );
+
+    let entries = vec![guerite_schedule::ScheduleEntry {
+        name: "invalid".into(),
+        label: "guerite.update".into(),
+        expression: "not-a-cron".into(),
+    }];
+    let announcement = engine
+        .announce_startup(
+            &entries,
+            &guerite_schedule::Clock::new(1_735_732_800, "UTC"),
+        )
+        .await
+        .expect("announcement");
+
+    assert_eq!(announcement.log_message, "No upcoming checks found");
+    assert!(announcement.notification.is_none());
+    assert_eq!(
+        notifications.startup_values.lock().expect("startup").len(),
+        0
     );
 }
 

@@ -545,6 +545,68 @@ fn missing_stalled_container_notifies_once_and_clears_state() {
 }
 
 #[test]
+fn orphan_new_with_old_peer_is_an_explicit_ambiguity_hold() {
+    let mut state = stalled_state();
+    state.upgrades.get_mut("tracked").unwrap().started_at = Some(now());
+    let mut engine = FakeEngine {
+        containers: vec![
+            container("old", "app-guerite-old-swap", "sha256:old", true, 50),
+            container("new", "app-guerite-new-swap", "sha256:new", true, 50),
+        ],
+        ..FakeEngine::default()
+    };
+    let result = recover_upgrade_state(
+        &mut state,
+        &mut engine,
+        &mut FakeSaves::default(),
+        &options(),
+        now(),
+        &BTreeMap::new(),
+    );
+
+    assert!(!engine.calls.iter().any(|call| call.starts_with("rename:")));
+    assert!(!engine.calls.iter().any(|call| call.starts_with("start:")));
+    assert!(
+        result
+            .outcomes
+            .iter()
+            .any(|outcome| matches!(outcome, RecoveryOutcome::ManualJoinAmbiguous { .. }))
+    );
+}
+
+#[test]
+fn no_upgrades_returns_before_orphan_listing_and_preserves_engine_state() {
+    let mut state = MonitorState::default();
+    let mut engine = FakeEngine {
+        containers: vec![container(
+            "new",
+            "app-guerite-new-swap",
+            "sha256:new",
+            true,
+            50,
+        )],
+        ..FakeEngine::default()
+    };
+    let result = recover_upgrade_state(
+        &mut state,
+        &mut engine,
+        &mut FakeSaves::default(),
+        &options(),
+        now(),
+        &BTreeMap::new(),
+    );
+
+    assert!(
+        engine.calls.is_empty(),
+        "unexpected calls: {:?}",
+        engine.calls
+    );
+    assert_eq!(result.outcomes, [] as [RecoveryOutcome; 0]);
+    assert_eq!(result.events, [] as [String; 0]);
+    assert!(state.upgrades.is_empty());
+}
+
+#[test]
 fn manual_resolution_clears_all_restart_evidence_and_preserves_notification_marker_rules() {
     let mut state = stalled_state();
     let upgrade = state.upgrades.get_mut("tracked").unwrap();
@@ -821,6 +883,39 @@ fn prune_skips_global_prune_when_retained_image_is_unknown() {
         result
             .events
             .contains(&"Skipping prune while a rollback container has an unknown image".to_owned())
+    );
+}
+
+#[test]
+fn prune_uses_fallback_timeout_and_emits_bounded_entry_summary() {
+    let mut engine = FakeEngine {
+        prune_result: Some(PruneResultValue {
+            reclaimed_bytes: Some(1_073_741_824),
+            deleted: (0..7)
+                .map(|index| PrunedEntry::Deleted(format!("sha256:{index}")))
+                .collect(),
+        }),
+        ..FakeEngine::default()
+    };
+    let result = run_prune(
+        &mut engine,
+        &PruneOptions {
+            rollback_grace_seconds: 3_600,
+            timeout_seconds: None,
+            existing_timeout_seconds: Some(7),
+            notify: true,
+        },
+        now(),
+    );
+
+    assert_eq!(engine.prune_timeout, Some(21));
+    assert_eq!(engine.prune_filters["dangling"], "false");
+    assert!(result.events.iter().any(|event| event.contains("1.00 GB")));
+    assert!(
+        result
+            .events
+            .iter()
+            .any(|event| event.contains("(+2 more)"))
     );
 }
 
