@@ -20,6 +20,9 @@ pub struct Mount {
     pub mode: Option<String>,
     #[serde(default, rename = "RW")]
     pub writable: Option<bool>,
+    /// Retain additional inspect options for replacement materialization.
+    #[serde(flatten)]
+    pub inspect_options: Map<String, Value>,
 }
 
 impl Mount {
@@ -27,12 +30,12 @@ impl Mount {
         if !matches!(self.mount_type.as_str(), "bind" | "volume" | "") {
             return false;
         }
-        if self.writable == Some(false)
-            || self
-                .mode
-                .as_deref()
-                .is_some_and(|mode| mode.split(',').any(|option| option == "ro"))
-        {
+        let mode = self.mode.as_deref().unwrap_or_default();
+        let explicitly_writable =
+            self.writable == Some(true) || mode.split(',').any(|option| option == "rw");
+        let explicitly_read_only =
+            self.writable == Some(false) || mode.split(',').any(|option| option == "ro");
+        if explicitly_read_only && !explicitly_writable {
             return false;
         }
         // Reused container mounts are shared only when a source identity is
@@ -155,6 +158,9 @@ pub struct CreateContainerRequest {
     pub config: Map<String, Value>,
     #[serde(default)]
     pub host_config: Map<String, Value>,
+    /// Effective mount identity from the original container inspection.
+    #[serde(default)]
+    pub inspected_mounts: Vec<Mount>,
     #[serde(default)]
     pub networks: Vec<NetworkAttachment>,
     /// Python passes this as the docker-py `create_container(shell=...)` keyword.

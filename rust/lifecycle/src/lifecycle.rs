@@ -164,7 +164,23 @@ impl<'a> Lifecycle<'a> {
             &source.mounts,
             &base_name,
         );
+        let suffix = old_container_id.chars().take(8).collect::<String>();
+        let temp_old_name = format!("{base_name}-guerite-old-{suffix}");
+        let temp_new_name = format!("{base_name}-guerite-new-{suffix}");
+        let request = build_create_request(&source, &options, &temp_new_name);
         let mut hooks = Vec::new();
+        if let Err(error) = self.engine.validate_create(&request) {
+            return failed_before_mutation(
+                base_name,
+                old_container_id,
+                FailurePoint::Preflight,
+                error.to_string(),
+                warnings,
+                hooks,
+                &source,
+                Vec::new(),
+            );
+        }
         let started_at = self.clock.wall_now();
         let mut upgrade_effects = Vec::new();
         let journal = if options.is_upgrade && options.target_image_id.is_some() {
@@ -176,14 +192,8 @@ impl<'a> Lifecycle<'a> {
                 target_image_id: options.target_image_id.clone(),
                 started_at,
                 replacement_id: None,
-                old_temp_name: Some(format!(
-                    "{base_name}-guerite-old-{}",
-                    old_container_id.chars().take(8).collect::<String>()
-                )),
-                replacement_temp_name: Some(format!(
-                    "{base_name}-guerite-new-{}",
-                    old_container_id.chars().take(8).collect::<String>()
-                )),
+                old_temp_name: Some(temp_old_name.clone()),
+                replacement_temp_name: Some(temp_new_name.clone()),
             };
             let Some(factory) = self.journal_factory else {
                 return failed_before_mutation(
@@ -270,9 +280,6 @@ impl<'a> Lifecycle<'a> {
             }
         }
 
-        let suffix = old_container_id.chars().take(8).collect::<String>();
-        let temp_old_name = format!("{base_name}-guerite-old-{suffix}");
-        let temp_new_name = format!("{base_name}-guerite-new-{suffix}");
         let mut state = SwapState {
             original_name: base_name.clone(),
             temp_old_name,
@@ -305,7 +312,6 @@ impl<'a> Lifecycle<'a> {
             }
         }
 
-        let request = build_create_request(&source, &options, &state.temp_new_name);
         if let Err(error) = self
             .engine
             .rename_container(&old_container_id, &state.temp_old_name)
@@ -870,6 +876,7 @@ fn build_create_request(
         name: temp_name.into(),
         config: source.config.clone(),
         host_config: source.host_config.clone(),
+        inspected_mounts: source.mounts.clone(),
         networks: source.networks.clone(),
         source_has_shell_config: source
             .config

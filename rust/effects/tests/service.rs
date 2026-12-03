@@ -220,6 +220,7 @@ fn inspection() -> ContainerInspection {
             driver: Some("local".into()),
             mode: Some("rw".into()),
             writable: Some(true),
+            ..guerite_lifecycle::Mount::default()
         }],
         networks: Vec::new(),
         labels: BTreeMap::from([("guerite.update".into(), "*".into())]),
@@ -360,6 +361,7 @@ fn create_materialization_keeps_endpoint_settings_at_the_negotiated_api_version(
         name: "app".into(),
         config: source.config,
         host_config: source.host_config,
+        inspected_mounts: source.mounts,
         networks: vec![NetworkAttachment {
             network: "bridge".into(),
             aliases: Some(vec!["app-alias".into()]),
@@ -428,6 +430,127 @@ async fn recreate_and_health_restart_use_the_swap_without_upgrade_journaling() {
                 .any(|request| request.path == "/containers/new-id/rename")
         );
     }
+}
+
+#[tokio::test]
+async fn invalid_create_config_does_not_run_pre_update_hook_or_rename() {
+    let fake = FakeMutation::default();
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    let service = service(&fake, state_store.clone());
+    let mut source = inspection();
+    source
+        .config
+        .insert("Shell".into(), json!(["/bin/sh", "-c"]));
+    let mut request = action(ActionKind::Update);
+    request.pre_update_hook = Some("test-hook-must-not-run".into());
+    let mut state = MonitorState::default();
+    let outcome = service
+        .action_parts(
+            LifecycleInvocation {
+                request,
+                inspection: source,
+            },
+            &mut state,
+        )
+        .await
+        .expect("a failed create preflight is a normal lifecycle outcome");
+    assert!(!outcome.succeeded);
+    assert!(
+        outcome
+            .event_log
+            .iter()
+            .any(|message| message.contains("Config.Shell"))
+    );
+    let observed = requests(&fake);
+    assert!(
+        observed.iter().all(|request| request.method == "GET"),
+        "{observed:?}"
+    );
+    assert_eq!(state.upgrades, BTreeMap::new());
+    assert_eq!(state_store.load().state.upgrades, BTreeMap::new());
+}
+
+#[tokio::test]
+async fn invalid_volume_plan_fails_before_hooks_or_renaming_the_original() {
+    for kind in [ActionKind::Recreate, ActionKind::Update] {
+        let fake = FakeMutation::default();
+        let temp = tempfile::tempdir().expect("temp");
+        let state_store = store(&temp);
+        let service = service(&fake, state_store.clone());
+        let mut source = inspection();
+        source.host_config.insert(
+            "Mounts".into(),
+            json!([{"Target": "/data", "Source": "wrong-volume", "Type": "volume"}]),
+        );
+        let mut request = action(kind);
+        request.pre_update_hook = Some("test-hook-must-not-run".into());
+        let mut state = MonitorState::default();
+        let outcome = service
+            .action_parts(
+                LifecycleInvocation {
+                    request,
+                    inspection: source,
+                },
+                &mut state,
+            )
+            .await
+            .expect("a failed create preflight is a normal lifecycle outcome");
+        assert!(!outcome.succeeded);
+        assert!(
+            outcome
+                .event_log
+                .iter()
+                .any(|message| message.contains("wrong-volume"))
+        );
+        let observed = requests(&fake);
+        assert!(
+            observed.iter().all(|request| request.method == "GET"),
+            "{observed:?}"
+        );
+        assert_eq!(state.upgrades, BTreeMap::new());
+        assert_eq!(state_store.load().state.upgrades, BTreeMap::new());
+    }
+}
+
+#[tokio::test]
+async fn recreate_reuses_the_inspected_anonymous_volume_and_its_options() {
+    let fake = FakeMutation::default();
+    let temp = tempfile::tempdir().expect("temp");
+    let service = service(&fake, store(&temp));
+    let mut source = inspection();
+    source.config.insert("Volumes".into(), json!({"/data": {}}));
+    source.host_config.remove("Mounts");
+    source.mounts = serde_json::from_value(json!([{
+        "Type": "volume", "Name": "existing-engine-volume", "Source": "/var/lib/docker/volumes/existing-engine-volume/_data",
+        "Destination": "/data", "Driver": "local", "Mode": "ro", "RW": false,
+        "VolumeOptions": {"NoCopy": true}
+    }])).expect("inspect Mounts");
+    let mut state = MonitorState::default();
+    let outcome = service
+        .action_parts(
+            LifecycleInvocation {
+                request: action(ActionKind::Recreate),
+                inspection: source,
+            },
+            &mut state,
+        )
+        .await
+        .expect("recreate with preserved volume");
+    assert!(outcome.succeeded, "{:?}", outcome.event_log);
+    let observed = requests(&fake);
+    let create = observed
+        .iter()
+        .find(|request| request.path == "/containers/create")
+        .and_then(|request| request.body.as_ref())
+        .expect("Engine create body");
+    assert_eq!(
+        create["HostConfig"]["Mounts"],
+        json!([{
+            "Type": "volume", "Source": "existing-engine-volume", "Target": "/data",
+            "ReadOnly": true, "VolumeOptions": {"NoCopy": true}
+        }])
+    );
 }
 
 #[tokio::test]

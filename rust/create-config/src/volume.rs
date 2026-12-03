@@ -34,11 +34,9 @@ pub fn preserve_volumes(attrs: &Map<String, Value>) -> Result<Option<Value>, Cre
             });
         }
     };
-    let mut covered = covered_targets(&host);
     let by_destination = index_volume_mounts(&inspect_mounts)?;
     let binds = parse_bind_entries(&host)?;
     validate_volume_binds(&binds, &by_destination)?;
-    covered.extend(binds.iter().map(|entry| entry.target.clone()));
 
     let existing_mounts = match host.get("Mounts") {
         Some(Value::Array(values)) => values.clone(),
@@ -50,7 +48,16 @@ pub fn preserve_volumes(attrs: &Map<String, Value>) -> Result<Option<Value>, Cre
             });
         }
     };
-    validate_existing_mounts(&existing_mounts, &by_destination, &declared_destinations)?;
+    let mut covered =
+        validate_existing_mounts(&existing_mounts, &by_destination, &declared_destinations)?;
+    for bind in binds {
+        if !covered.insert(bind.target.clone()) {
+            return Err(CreateConfigError::UnsafeVolume {
+                destination: bind.target,
+                reason: "HostConfig.Binds and HostConfig.Mounts use the same Target".to_owned(),
+            });
+        }
+    }
     let mut mounts = existing_mounts;
     let mut additions = Vec::new();
     for (destination, inspect_mount) in by_destination {
@@ -87,7 +94,7 @@ fn validate_existing_mounts(
     mounts: &[Value],
     inspect_volume_destinations: &BTreeMap<String, &Map<String, Value>>,
     declared_destinations: &BTreeSet<String>,
-) -> Result<(), CreateConfigError> {
+) -> Result<BTreeSet<String>, CreateConfigError> {
     let mut targets = BTreeSet::new();
     for mount in mounts {
         let Some(object) = mount.as_object() else {
@@ -127,6 +134,19 @@ fn validate_existing_mounts(
                 reason: "inspect volume conflicts with a non-volume HostConfig mount".to_owned(),
             });
         }
+        let host_read_only = match object.get("ReadOnly") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(value)) => *value,
+            Some(value) => {
+                return Err(CreateConfigError::UnsafeVolume {
+                    destination: destination.to_owned(),
+                    reason: format!(
+                        "HostConfig.Mounts ReadOnly is {}, expected boolean or null",
+                        json_kind(value)
+                    ),
+                });
+            }
+        };
         if let Some(inspect) = inspect_volume_destinations.get(destination) {
             let name = inspect
                 .get("Name")
@@ -140,23 +160,18 @@ fn validate_existing_mounts(
                     ),
                 });
             }
-            if let Some(inspect_writable) = inspect.get("RW").and_then(Value::as_bool) {
-                let host_read_only = object
-                    .get("ReadOnly")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                if inspect_writable == host_read_only {
-                    return Err(CreateConfigError::UnsafeVolume {
-                        destination: destination.to_owned(),
-                        reason:
-                            "HostConfig.Mounts and inspect Mount disagree about read-only state"
-                                .to_owned(),
-                    });
-                }
+            if volume_read_only(destination, inspect, &volume_mode_options(inspect))?
+                .is_some_and(|read_only| read_only != host_read_only)
+            {
+                return Err(CreateConfigError::UnsafeVolume {
+                    destination: destination.to_owned(),
+                    reason: "HostConfig.Mounts and inspect Mount disagree about read-only state"
+                        .to_owned(),
+                });
             }
         }
     }
-    Ok(())
+    Ok(targets)
 }
 
 fn declared_volume_destinations(attrs: &Map<String, Value>) -> BTreeSet<String> {
@@ -175,36 +190,11 @@ fn declared_volume_destinations(attrs: &Map<String, Value>) -> BTreeSet<String> 
     }
 }
 
-fn covered_targets(host: &Map<String, Value>) -> BTreeSet<String> {
-    let mut targets = BTreeSet::new();
-    if let Some(Value::Array(mounts)) = host.get("Mounts") {
-        for mount in mounts {
-            if let Some(object) = mount.as_object() {
-                if let Some(target) = object
-                    .get("Target")
-                    .or_else(|| object.get("Destination"))
-                    .and_then(Value::as_str)
-                {
-                    targets.insert(target.to_owned());
-                }
-            }
-        }
-    }
-    targets.extend(bind_targets(host));
-    targets
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct BindEntry {
     source: String,
     target: String,
     mode: BTreeSet<String>,
-}
-
-fn bind_targets(host: &Map<String, Value>) -> BTreeSet<String> {
-    parse_bind_entries(host)
-        .map(|entries| entries.into_iter().map(|entry| entry.target).collect())
-        .unwrap_or_default()
 }
 
 fn parse_bind_entries(host: &Map<String, Value>) -> Result<Vec<BindEntry>, CreateConfigError> {
@@ -241,8 +231,16 @@ fn parse_bind_entries(host: &Map<String, Value>) -> Result<Vec<BindEntry>, Creat
                 .filter(|option| !option.is_empty())
                 .map(str::to_owned)
                 .collect::<BTreeSet<_>>();
+            let mut propagation_count = 0;
             for option in &mode {
-                if !matches!(
+                if parts[0].starts_with('/')
+                    && matches!(
+                        option.as_str(),
+                        "private" | "rprivate" | "slave" | "rslave" | "shared" | "rshared"
+                    )
+                {
+                    propagation_count += 1;
+                } else if !matches!(
                     option.as_str(),
                     "ro" | "rw" | "nocopy" | "z" | "Z" | "consistent" | "cached" | "delegated"
                 ) {
@@ -254,6 +252,7 @@ fn parse_bind_entries(host: &Map<String, Value>) -> Result<Vec<BindEntry>, Creat
             }
             if mode.contains("ro") && mode.contains("rw")
                 || mode.contains("z") && mode.contains("Z")
+                || propagation_count > 1
             {
                 return Err(CreateConfigError::UnsafeVolume {
                     destination: parts[1].to_owned(),
@@ -297,9 +296,9 @@ fn validate_volume_binds(
                 ),
             });
         }
-        let writable = inspect.get("RW").and_then(Value::as_bool).unwrap_or(true);
-        let read_only = bind.mode.contains("ro");
-        if (writable && read_only) || (!writable && bind.mode.contains("rw")) {
+        if volume_read_only(&bind.target, inspect, &volume_mode_options(inspect))?
+            .is_some_and(|read_only| read_only != bind.mode.contains("ro"))
+        {
             return Err(CreateConfigError::UnsafeVolume {
                 destination: bind.target.clone(),
                 reason: "HostConfig.Binds and inspect Mount disagree about read-only state"
@@ -356,11 +355,7 @@ fn reconstruct_volume_mount(
         ("Target".into(), json!(destination)),
     ]);
 
-    let mode = inspect.get("Mode").and_then(Value::as_str).unwrap_or("");
-    let mode_options = mode
-        .split(',')
-        .filter(|value| !value.is_empty())
-        .collect::<BTreeSet<_>>();
+    let mode_options = volume_mode_options(inspect);
     if mode_options.contains("z") || mode_options.contains("Z") {
         return Err(CreateConfigError::UnsafeVolume {
             destination: destination.to_owned(),
@@ -380,7 +375,7 @@ fn reconstruct_volume_mount(
             reason: format!("unsupported inspect volume Mode option {option}"),
         });
     }
-    if volume_read_only(destination, inspect, &mode_options)? {
+    if volume_read_only(destination, inspect, &mode_options)?.unwrap_or(false) {
         mount.insert("ReadOnly".into(), json!(true));
     }
     if let Some(consistency) = inspect.get("Consistency") {
@@ -406,11 +401,21 @@ fn reconstruct_volume_mount(
     Ok(Value::Object(mount))
 }
 
+fn volume_mode_options(inspect: &Map<String, Value>) -> BTreeSet<&str> {
+    inspect
+        .get("Mode")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .split(',')
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
 fn volume_read_only(
     destination: &str,
     inspect: &Map<String, Value>,
     mode_options: &BTreeSet<&str>,
-) -> Result<bool, CreateConfigError> {
+) -> Result<Option<bool>, CreateConfigError> {
     let read_only_from_rw = match inspect.get("RW") {
         None | Some(Value::Null) => None,
         Some(Value::Bool(rw)) => Some(!rw),
@@ -439,7 +444,14 @@ fn volume_read_only(
             });
         }
     }
-    Ok(read_only_from_rw.unwrap_or(read_only_from_mode))
+    let mode = if read_only_from_mode {
+        Some(true)
+    } else if mode_options.contains("rw") {
+        Some(false)
+    } else {
+        None
+    };
+    Ok(read_only_from_rw.or(mode))
 }
 
 fn volume_options(

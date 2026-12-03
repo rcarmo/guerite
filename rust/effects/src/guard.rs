@@ -111,6 +111,10 @@ impl Engine for DetachedExecEngine {
         self.inner.rename_container(container, name).await
     }
 
+    fn validate_create(&self, request: &CreateContainerRequest) -> Result<(), EngineError> {
+        self.inner.validate_create(request)
+    }
+
     async fn create_container(
         &self,
         request: CreateContainerRequest,

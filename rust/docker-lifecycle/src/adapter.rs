@@ -142,6 +142,13 @@ impl Engine for DockerLifecycleAdapter {
         Ok(())
     }
 
+    fn validate_create(&self, request: &CreateContainerRequest) -> Result<(), EngineError> {
+        self.create_materializer
+            .materialize(request)
+            .map(|_| ())
+            .map_err(EngineError::from)
+    }
+
     async fn create_container(
         &self,
         request: CreateContainerRequest,

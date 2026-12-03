@@ -206,6 +206,10 @@ impl Engine for FakeEngine {
         failure.map_or(Ok(()), Err)
     }
 
+    fn validate_create(&self, _request: &CreateContainerRequest) -> Result<(), EngineError> {
+        Ok(())
+    }
+
     async fn create_container(
         &self,
         request: CreateContainerRequest,
@@ -924,6 +928,41 @@ async fn stop_failure_blocks_new_start_for_ambiguous_writable_bind() {
             .iter()
             .all(|call| !call.starts_with("start_new:"))
     );
+}
+
+#[tokio::test]
+async fn stop_failure_blocks_new_start_when_inspect_access_modes_disagree() {
+    for (writable, mode) in [(true, "ro"), (false, "rw"), (false, "ro,rw")] {
+        let engine = FakeEngine::new();
+        engine.fail("stop", EngineErrorKind::Api, "stop refused");
+        let clock = TestClock::default();
+        let health = FakeHealth {
+            outcome: HealthOutcome::Healthy,
+        };
+        let mut source = source_container();
+        source.mounts = vec![Mount {
+            mount_type: "bind".into(),
+            source: Some("/srv/data".into()),
+            destination: Some("/data".into()),
+            writable: Some(writable),
+            mode: Some(mode.into()),
+            ..Mount::default()
+        }];
+        let outcome = lifecycle(&engine, &clock, &health)
+            .recreate(source, options())
+            .await;
+        assert_eq!(
+            outcome.failure_point,
+            Some(FailurePoint::StopOldSharedMount),
+            "RW={writable}, Mode={mode}"
+        );
+        assert!(
+            engine
+                .transcript()
+                .iter()
+                .all(|call| !call.starts_with("start_new:"))
+        );
+    }
 }
 
 #[tokio::test]

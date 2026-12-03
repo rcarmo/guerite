@@ -16,6 +16,9 @@ pub trait Engine: Send + Sync + std::fmt::Debug {
 
     async fn rename_container(&self, container: &str, name: &str) -> Result<(), EngineError>;
 
+    /// Validate local create configuration without contacting the Engine.
+    fn validate_create(&self, request: &CreateContainerRequest) -> Result<(), EngineError>;
+
     async fn create_container(
         &self,
         request: CreateContainerRequest,

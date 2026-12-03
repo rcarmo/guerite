@@ -94,6 +94,7 @@ impl CreatePlan {
             name: self.requested_name.clone(),
             config: self.source_config.clone(),
             host_config,
+            inspected_mounts: Vec::new(), // Mount identity is already materialized in HostConfig.
             networks: self.network_attachments.clone(),
             source_has_shell_config: self.python_sdk_rejected_shell_keyword(),
         })

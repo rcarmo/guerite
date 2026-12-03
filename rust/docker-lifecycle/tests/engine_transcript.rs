@@ -267,6 +267,7 @@ fn simple_create_request() -> CreateContainerRequest {
             ("Image".into(), json!("example/app:old")),
         ]),
         host_config: Map::from_iter([("NetworkMode".into(), json!("bridge"))]),
+        inspected_mounts: Vec::new(),
         networks: vec![NetworkAttachment {
             network: "front/end".into(),
             aliases: Some(vec!["app".into()]),

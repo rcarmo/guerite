@@ -35,7 +35,7 @@ impl CreateMaterializer for DockerCreateMaterializer {
             "NetworkSettings": {
                 "Networks": network_inspection(&request.networks),
             },
-            "Mounts": []
+            "Mounts": request.inspected_mounts
         });
         let plan = self
             .config
