@@ -435,13 +435,6 @@ async fn http_request(
     (status, body.to_owned())
 }
 
-fn metric_value(body: &str, name: &str) -> Option<u64> {
-    body.lines().find_map(|line| {
-        let (metric, value) = line.split_once(' ')?;
-        (metric == name).then(|| value.parse().ok()).flatten()
-    })
-}
-
 async fn wait_for_metrics(port: u16, expected: &str) -> (u16, String) {
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
@@ -460,28 +453,6 @@ async fn wait_for_metrics(port: u16, expected: &str) -> (u16, String) {
     })
     .await
     .expect("metrics publication barrier")
-}
-
-async fn wait_for_metric_at_least(port: u16, name: &str, minimum: u64) -> (u16, String) {
-    tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let response = http_request(
-                port,
-                "GET",
-                "/v1/metrics",
-                Some("Bearer public-fixture-token"),
-            )
-            .await;
-            if response.0 == 200
-                && metric_value(&response.1, name).is_some_and(|value| value >= minimum)
-            {
-                return response;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("metric threshold publication barrier")
 }
 
 async fn terminate_child(child: &mut tokio::process::Child) -> std::process::ExitStatus {
@@ -553,8 +524,7 @@ async fn http_auth_triggers_exactly_one_observed_second_scan_and_live_metrics() 
         .await;
     let (status, initial_metrics) = wait_for_metrics(port, "guerite_containers_scanned 1\n").await;
     assert_eq!(status, 200);
-    // Python accumulates scans_total, while native metrics expose the latest scan snapshot.
-    // Observe an independently changing counter instead of cementing that semantic difference.
+    assert!(initial_metrics.contains("guerite_scans_total 1\n"));
     assert!(initial_metrics.contains("guerite_containers_scanned 1\n"));
     assert!(initial_metrics.contains("guerite_containers_updated 0\n"));
     assert!(initial_metrics.contains("guerite_containers_failed 0\n"));
@@ -597,14 +567,9 @@ async fn http_auth_triggers_exactly_one_observed_second_scan_and_live_metrics() 
         )
         .await;
 
-    let (status, metrics_after_trigger) =
-        wait_for_metric_at_least(port, "guerite_containers_scanned", 2).await;
+    let (status, metrics_after_trigger) = wait_for_metrics(port, "guerite_scans_total 2\n").await;
     assert_eq!(status, 200);
-    assert!(
-        metric_value(&metrics_after_trigger, "guerite_containers_scanned")
-            .is_some_and(|value| value >= 2),
-        "second scan did not publish at least two observed containers: {metrics_after_trigger}"
-    );
+    assert!(metrics_after_trigger.contains("guerite_containers_scanned 3\n"));
     assert!(metrics_after_trigger.contains("guerite_containers_updated 0\n"));
     let quiet_after = docker.transcript.lock().expect("transcript").len();
     docker

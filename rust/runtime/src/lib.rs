@@ -820,7 +820,7 @@ where
                 }
                 Err(error) => return Err(error),
             };
-            self.metrics.set(report.metrics);
+            self.metrics.record_scan(report.metrics);
             if self.settings.run_once {
                 tracing::info!("Run-once enabled; exiting after single cycle");
                 return Ok(());

@@ -254,6 +254,22 @@ impl MetricsStore {
     pub fn set(&self, snapshot: MetricsSnapshot) {
         *self.0.write().unwrap_or_else(|error| error.into_inner()) = snapshot;
     }
+
+    /// Add one completed scan's counters to the process totals atomically.
+    pub fn record_scan(&self, delta: MetricsSnapshot) {
+        let mut totals = self.0.write().unwrap_or_else(|error| error.into_inner());
+        totals.scans_total = totals.scans_total.saturating_add(delta.scans_total);
+        totals.scans_skipped = totals.scans_skipped.saturating_add(delta.scans_skipped);
+        totals.containers_scanned = totals
+            .containers_scanned
+            .saturating_add(delta.containers_scanned);
+        totals.containers_updated = totals
+            .containers_updated
+            .saturating_add(delta.containers_updated);
+        totals.containers_failed = totals
+            .containers_failed
+            .saturating_add(delta.containers_failed);
+    }
 }
 
 impl MetricsSource for MetricsStore {

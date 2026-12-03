@@ -1,5 +1,5 @@
 use guerite_http_api::{
-    CoalescedUpdateSignal, HttpApi, HttpApiConfig, MetricsSnapshot, MetricsStore,
+    CoalescedUpdateSignal, HttpApi, HttpApiConfig, MetricsSnapshot, MetricsSource, MetricsStore,
 };
 use reqwest::{Client, Method, StatusCode};
 use std::io::{Read, Write};
@@ -25,6 +25,39 @@ fn client() -> Client {
         .timeout(Duration::from_secs(2))
         .build()
         .expect("loopback HTTP client")
+}
+
+#[test]
+fn completed_scan_metrics_accumulate_without_overflow() {
+    let store = MetricsStore::new(MetricsSnapshot {
+        scans_total: u64::MAX - 1,
+        scans_skipped: 1,
+        containers_scanned: 10,
+        containers_updated: 2,
+        containers_failed: 3,
+    });
+    store.record_scan(MetricsSnapshot {
+        scans_total: 1,
+        containers_scanned: 4,
+        containers_updated: 1,
+        containers_failed: 2,
+        ..MetricsSnapshot::default()
+    });
+    store.record_scan(MetricsSnapshot {
+        scans_total: 1,
+        scans_skipped: 1,
+        ..MetricsSnapshot::default()
+    });
+    assert_eq!(
+        store.snapshot(),
+        MetricsSnapshot {
+            scans_total: u64::MAX,
+            scans_skipped: 2,
+            containers_scanned: 14,
+            containers_updated: 3,
+            containers_failed: 5,
+        }
+    );
 }
 
 #[tokio::test]
