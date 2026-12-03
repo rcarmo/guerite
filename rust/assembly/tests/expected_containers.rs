@@ -32,6 +32,10 @@ struct FakeDocker {
 
 impl FakeDocker {
     async fn start() -> Self {
+        Self::start_with_expected_label(None).await
+    }
+
+    async fn start_with_expected_label(expected_label: Option<&'static str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind private Docker fixture");
@@ -51,7 +55,12 @@ impl FakeDocker {
                         let healthy = healthy.clone();
                         let requests = requests.clone();
                         async move {
-                            Ok::<_, Infallible>(docker_response(&request, &healthy, &requests))
+                            Ok::<_, Infallible>(docker_response(
+                                &request,
+                                &healthy,
+                                &requests,
+                                expected_label,
+                            ))
                         }
                     });
                     let _ = hyper::server::conn::http1::Builder::new()
@@ -87,6 +96,7 @@ fn docker_response(
     request: &Request<Incoming>,
     healthy: &AtomicBool,
     requests: &Mutex<Vec<String>>,
+    expected_label: Option<&str>,
 ) -> Response<Full<Bytes>> {
     let uri = request.uri().to_string();
     let method = request.method().clone();
@@ -120,12 +130,22 @@ fn docker_response(
                 "Names": ["/memento"],
                 "State": if healthy.load(Ordering::Acquire) { "running" } else { "exited" },
                 "Status": if healthy.load(Ordering::Acquire) { "Up 1 minute" } else { "Exited (0)" },
-                "Labels": {}
+                "Labels": expected_label.map_or_else(|| serde_json::json!({}), |label| {
+                    let mut labels = serde_json::Map::new();
+                    labels.insert(label.to_owned(), Value::String("true".into()));
+                    Value::Object(labels)
+                })
             })]
         } else {
             Vec::new()
         };
         (StatusCode::OK, Value::Array(containers))
+    } else if method == Method::POST && path.ends_with("/containers/memento-123/start") {
+        healthy.store(true, Ordering::Release);
+        return Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .body(Full::new(Bytes::new()))
+            .expect("expected start response");
     } else if path.ends_with(EXPECTED_INSPECT_PATH) {
         let running = healthy.load(Ordering::Acquire);
         (
@@ -135,7 +155,11 @@ fn docker_response(
                 "Name": "/memento",
                 "Config": {
                     "Image": "example/memento:latest",
-                    "Labels": {},
+                    "Labels": expected_label.map_or_else(|| serde_json::json!({}), |label| {
+                        let mut labels = serde_json::Map::new();
+                        labels.insert(label.to_owned(), Value::String("true".into()));
+                        Value::Object(labels)
+                    }),
                     "Healthcheck": null
                 },
                 "State": {
@@ -363,6 +387,43 @@ async fn run_once(
     pushover: Option<&PushoverSink>,
     state_file: &std::path::Path,
 ) {
+    run_once_with_notifications(
+        docker,
+        webhook,
+        pushover,
+        state_file,
+        r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#,
+        "restart",
+    )
+    .await;
+}
+
+async fn run_once_with_expected_config(
+    docker: &FakeDocker,
+    webhook: &WebhookSink,
+    pushover: Option<&PushoverSink>,
+    state_file: &std::path::Path,
+    expected_config: &str,
+) {
+    run_once_with_notifications(
+        docker,
+        webhook,
+        pushover,
+        state_file,
+        expected_config,
+        "restart",
+    )
+    .await;
+}
+
+async fn run_once_with_notifications(
+    docker: &FakeDocker,
+    webhook: &WebhookSink,
+    pushover: Option<&PushoverSink>,
+    state_file: &std::path::Path,
+    expected_config: &str,
+    notifications: &str,
+) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_guerite"));
     command.kill_on_drop(true).env_clear();
     if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
@@ -378,14 +439,7 @@ async fn run_once(
         .env("GUERITE_TZ", "UTC")
         .env("GUERITE_DOCKER_CONNECT_RETRIES", "0")
         .env("GUERITE_WEBHOOK_URL", &webhook.endpoint)
-        .env(
-            "GUERITE_NOTIFICATIONS",
-            if pushover.is_some() {
-                "pushover,webhook"
-            } else {
-                "webhook"
-            },
-        );
+        .env("GUERITE_NOTIFICATIONS", notifications);
     if let Some(pushover) = pushover {
         command
             .env("GUERITE_PUSHOVER_TOKEN", "fixture-token")
@@ -400,10 +454,7 @@ async fn run_once(
             );
     }
     command
-        .env(
-            "GUERITE_EXPECTED_CONTAINERS",
-            r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#,
-        )
+        .env("GUERITE_EXPECTED_CONTAINERS", expected_config)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let mut child = command.spawn().expect("spawn native Guerite");
@@ -415,6 +466,63 @@ async fn run_once(
             panic!("native Guerite exceeded bounded run-once deadline: {error}");
         }
     }
+}
+
+#[tokio::test]
+async fn expected_notify_label_alerts_without_engine_mutation() {
+    let docker = FakeDocker::start_with_expected_label(Some("guerite.expected.notify")).await;
+    let webhook = WebhookSink::start().await;
+    let temporary = tempfile::tempdir().expect("temporary state directory");
+    let state_file = temporary.path().join("guerite.json");
+
+    run_once_with_expected_config(
+        &docker,
+        &webhook,
+        None,
+        &state_file,
+        r#"{"grace_seconds":0}"#,
+    )
+    .await;
+
+    let messages = webhook.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0]["message"],
+        "Expected container memento is stopped."
+    );
+    assert!(
+        docker
+            .requests()
+            .iter()
+            .all(|request| request.starts_with("GET "))
+    );
+}
+
+#[tokio::test]
+async fn expected_restart_label_starts_without_notification() {
+    let docker = FakeDocker::start_with_expected_label(Some("guerite.expected.restart")).await;
+    let webhook = WebhookSink::start().await;
+    let temporary = tempfile::tempdir().expect("temporary state directory");
+    let state_file = temporary.path().join("guerite.json");
+
+    run_once_with_expected_config(
+        &docker,
+        &webhook,
+        None,
+        &state_file,
+        r#"{"grace_seconds":0}"#,
+    )
+    .await;
+
+    assert_eq!(webhook.messages(), [] as [Value; 0]);
+    let requests = docker.requests();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.ends_with("POST /v1.47/containers/memento-123/start"))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -435,6 +543,27 @@ async fn failed_expected_webhook_remains_pending_and_retries_after_process_resta
             .expect("failed delivery journal"),
     )
     .expect("parse failed delivery journal");
+    assert_eq!(
+        journal["pending_notifications"].as_array().unwrap().len(),
+        1
+    );
+
+    run_once_with_notifications(
+        &docker,
+        &webhook,
+        Some(&pushover),
+        &state_file,
+        r#"{"grace_seconds":0,"targets":[{"name":"memento"}]}"#,
+        "update",
+    )
+    .await;
+    assert_eq!(webhook.attempt_count(), 1);
+    assert_eq!(pushover.attempt_count(), 1);
+    let journal: Value = serde_json::from_slice(
+        &std::fs::read(temporary.path().join("guerite_expected.json"))
+            .expect("filtered delivery journal"),
+    )
+    .expect("parse filtered delivery journal");
     assert_eq!(
         journal["pending_notifications"].as_array().unwrap().len(),
         1

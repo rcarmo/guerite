@@ -5,7 +5,10 @@ use std::fmt;
 pub mod expected;
 pub mod monitor;
 
-pub use expected::{ExpectedConfigurationError, ExpectedContainer, ExpectedContainersConfig};
+pub use expected::{
+    EXPECTED_NOTIFY_LABEL, EXPECTED_RESTART_LABEL, ExpectedConfigurationError, ExpectedContainer,
+    ExpectedContainersConfig,
+};
 
 pub const DEFAULT_UPDATE_LABEL: &str = "guerite.update";
 pub const DEFAULT_RESTART_LABEL: &str = "guerite.restart";

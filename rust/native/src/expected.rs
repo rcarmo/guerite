@@ -8,6 +8,8 @@ pub const DEFAULT_EXPECTED_GRACE_SECONDS: u64 = 120;
 pub const DEFAULT_EXPECTED_START_TIMEOUT_SECONDS: u64 = 30;
 pub const DEFAULT_EXPECTED_START_BACKOFF_SECONDS: u64 = 60;
 pub const DEFAULT_EXPECTED_START_ATTEMPT_LIMIT: u32 = 3;
+pub const EXPECTED_NOTIFY_LABEL: &str = "guerite.expected.notify";
+pub const EXPECTED_RESTART_LABEL: &str = "guerite.expected.restart";
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,6 +40,8 @@ pub struct ExpectedContainer {
     pub recover: bool,
     #[serde(default)]
     pub no_restart: bool,
+    #[serde(skip)]
+    pub notify: Option<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

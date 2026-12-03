@@ -166,6 +166,11 @@ impl ProductionScanner {
         for warning in report.warnings {
             tracing::warn!("{warning}");
         }
+        if !self.settings.notifications.contains("restart")
+            && !self.settings.notifications.contains("all")
+        {
+            return Ok(());
+        }
         let notices = state.expected.pending_notifications.clone();
         let mut pushover_blocked = false;
         let mut webhook_blocked = false;

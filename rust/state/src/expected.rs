@@ -71,6 +71,14 @@ pub struct ExpectedTargetState {
     pub next_attempt_at: Option<i64>,
     #[serde(default)]
     pub attempt_in_flight: Option<ExpectedStartAttempt>,
+    #[serde(default)]
+    pub label_notify: Option<bool>,
+    #[serde(default)]
+    pub label_restart: Option<bool>,
+    #[serde(default)]
+    pub notification_override: Option<bool>,
+    #[serde(default)]
+    pub restart_override: Option<bool>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

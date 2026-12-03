@@ -2,7 +2,8 @@
 
 Issue #9 is opt-in through one JSON environment value. If `GUERITE_EXPECTED_CONTAINERS` is absent or
 blank, Guerite performs no additional Docker reads, polling, state writes, notifications, or
-mutations.
+mutations. Set it to `{}` to enable label-only monitoring with the defaults below, without listing
+an exact target in JSON.
 
 ```bash
 export GUERITE_EXPECTED_CONTAINERS='{
@@ -27,6 +28,30 @@ export GUERITE_EXPECTED_CONTAINERS='{
 service label, wildcard, or substring. Missing targets remain detectable because names come from
 configuration, not the running-container label list.
 
+Existing containers can also opt in independently with exact boolean labels:
+
+```yaml
+labels:
+  guerite.expected.notify: "true"
+  guerite.expected.restart: "false"
+```
+
+A present `guerite.expected.notify` controls alert/recovery notification, and a present
+`guerite.expected.restart` controls start-only recovery. Missing action labels mean that action is
+off for a label-enrolled target. The values use Guerite's standard boolean spellings. Enabling
+label discovery still requires `GUERITE_EXPECTED_CONTAINERS={}` (or another valid JSON object).
+Live labels, including explicit `false`, override JSON policy for the corresponding action. JSON
+exact-name policies remain the fallback for explicitly configured targets. A missing live restart
+label on a persisted label-only target does **not** retain Start authority; only a fresh explicit
+`guerite.expected.restart=true` can authorize that target again. Explicit JSON `recover=true` remains
+the fallback when its target has no live restart label.
+
+Label-derived enrollment and the last independently observed flag values are persisted so a target
+that disappears remains monitored across Guerite restarts. Persisted labels are not Start
+authority: every Start still requires a fresh exact inspect whose current labels permit restart.
+`guerite.expected.restart=true` without `guerite.expected.notify=true` is recovery-only and emits no
+expected-container notices, although ordinary monitor behavior is unchanged.
+
 ## Defaults and policy
 
 Top-level defaults are 60-second expected-only polling, 120 seconds of grace, a 30-second start
@@ -34,7 +59,9 @@ timeout, 60 seconds of start backoff, and three start attempts. A target inherit
 can override it. Every target defaults to `maintenance=false`, `recover=false`, and
 `no_restart=false`.
 
-Alert-only mode never mutates a target and does not enable update, restart, or recreate policy. Once
+Expected notifications use the existing `restart` notification event (or `all`): no new notification
+category or sink credential is introduced. A per-label notify opt-out suppresses new queued notices;
+it does not retract a durable notice already admitted before the opt-out. Alert-only mode never mutates a target and does not enable update, restart, or recreate policy. Once
 the grace period expires, the existing webhook and Pushover transports receive one durable outage
 claim for a confirmed missing, stopped, or unhealthy target. A subsequent observed running and
 healthy state produces one recovery notice. A container with no real Docker health check is healthy
