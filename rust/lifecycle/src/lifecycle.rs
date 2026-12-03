@@ -334,12 +334,25 @@ impl<'a> Lifecycle<'a> {
         state.old_renamed = true;
 
         let new_id = match self.engine.create_container(request).await {
-            Ok(id) if !id.is_empty() => id,
-            Ok(_) => {
+            Ok(id)
+                if !old_container_id.starts_with(&id)
+                    && id != state.temp_old_name
+                    && id != state.original_name =>
+            {
+                id
+            }
+            Ok(id) => {
+                // Engine paths also accept short IDs and names. Never let a create
+                // reply put any known alias of the original on the removal path.
+                let error = if id.is_empty() {
+                    "create_container returned no ID"
+                } else {
+                    "create_container returned the original container ID or a known alias"
+                };
                 return self
                     .finish_failure(
                         FailurePoint::Create,
-                        "create_container returned no ID".into(),
+                        error.into(),
                         state,
                         &source,
                         options,

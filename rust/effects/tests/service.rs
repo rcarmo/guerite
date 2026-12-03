@@ -42,6 +42,7 @@ struct FakeMutation {
     inspection_counts: Arc<Mutex<BTreeMap<String, usize>>>,
     create_delay: Arc<Mutex<Duration>>,
     fail_create: Arc<Mutex<bool>>,
+    create_response_id: Arc<Mutex<Option<String>>>,
 }
 
 #[async_trait]
@@ -166,7 +167,12 @@ impl MutationEngine for FakeMutation {
             body: Some(body),
             timeout,
         });
-        Ok(json!({"Id": "new-id", "Warnings": []}))
+        let id = self
+            .create_response_id
+            .lock()
+            .expect("create response ID")
+            .clone();
+        Ok(json!({"Id": id.as_deref().unwrap_or("new-id"), "Warnings": []}))
     }
 
     async fn pull_image(
@@ -511,6 +517,60 @@ async fn invalid_volume_plan_fails_before_hooks_or_renaming_the_original() {
         assert_eq!(state.upgrades, BTreeMap::new());
         assert_eq!(state_store.load().state.upgrades, BTreeMap::new());
     }
+}
+
+#[tokio::test]
+async fn create_reply_cannot_reuse_the_original_id_as_the_replacement() {
+    for id in ["old-id", "old", "app-guerite-old-old-id", "app"] {
+        expect_create_reply_does_not_target_original(id).await;
+    }
+}
+
+async fn expect_create_reply_does_not_target_original(id: &str) {
+    let fake = FakeMutation::default();
+    *fake.create_response_id.lock().expect("create response ID") = Some(id.into());
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    let service = service(&fake, state_store.clone());
+    let mut state = MonitorState::default();
+    let outcome = service
+        .action_parts(
+            LifecycleInvocation {
+                request: action(ActionKind::Update),
+                inspection: inspection(),
+            },
+            &mut state,
+        )
+        .await
+        .expect("an invalid create reply is a normal lifecycle failure");
+    let observed = requests(&fake);
+    assert!(
+        observed
+            .iter()
+            .any(|request| request.path == "/containers/create")
+    );
+    assert!(
+        observed
+            .iter()
+            .all(|request| request.method != "DELETE" && !request.path.ends_with("/stop")),
+        "{observed:?}"
+    );
+    assert!(
+        observed
+            .iter()
+            .any(|request| request.path == "/containers/old-id/rename"
+                && request.query.contains(&("name".into(), "app".into())))
+    );
+    assert!(!outcome.succeeded);
+    assert!(
+        outcome
+            .event_log
+            .iter()
+            .any(|message| message.contains("returned the original container ID"))
+    );
+    let durable = state_store.load().state;
+    assert_eq!(durable.upgrades["old-id"].status, "failed");
+    assert_eq!(durable.upgrades["old-id"].replacement_id, None);
 }
 
 #[tokio::test]
