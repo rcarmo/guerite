@@ -349,6 +349,138 @@ fn existing_hard_link_aliases_are_rejected_before_replacement() {
 }
 
 #[test]
+fn directory_artifact_is_typed_read_error_while_valid_siblings_load() {
+    let directory = TestDirectory::new();
+    let paths = StatePaths::from_primary(
+        directory
+            .path()
+            .join("state.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    fs::create_dir(&paths.health_backoff).expect("create directory artifact");
+    fs::write(
+        &paths.known_containers,
+        br#"{"container_ids":["known-id"],"container_names":["app"]}"#,
+    )
+    .expect("write known sibling");
+    fs::write(
+        &paths.upgrades,
+        br#"{"upgrade-id":{"status":"in-progress","base_name":"app"}}"#,
+    )
+    .expect("write upgrade sibling");
+
+    let report = StateStore::new(paths.clone()).load();
+
+    assert!(report.state.health_backoff.is_empty());
+    assert!(report.state.known_container_ids.contains("known-id"));
+    assert!(report.state.upgrades.contains_key("upgrade-id"));
+    let issue = report
+        .issues
+        .iter()
+        .find(|issue| issue.file == StateFile::HealthBackoff)
+        .expect("health read issue");
+    assert_eq!(issue.kind, LoadIssueKind::Read);
+    assert_eq!(issue.path, paths.health_backoff);
+    assert!(
+        issue.detail.contains("directory"),
+        "unexpected read detail: {}",
+        issue.detail
+    );
+}
+
+#[test]
+fn top_level_arrays_are_invalid_shapes_without_hiding_valid_siblings() {
+    for invalid_file in [
+        StateFile::HealthBackoff,
+        StateFile::KnownContainers,
+        StateFile::Upgrades,
+    ] {
+        let directory = TestDirectory::new();
+        let paths = StatePaths::from_primary(
+            directory
+                .path()
+                .join("state.json")
+                .to_string_lossy()
+                .into_owned(),
+        );
+        fs::write(
+            &paths.health_backoff,
+            br#"{"healthy":"2025-01-02T03:04:05+00:00"}"#,
+        )
+        .expect("write health");
+        fs::write(
+            &paths.known_containers,
+            br#"{"container_ids":["known-id"],"container_names":["app"]}"#,
+        )
+        .expect("write known");
+        fs::write(
+            &paths.upgrades,
+            br#"{"upgrade-id":{"status":"in-progress","base_name":"app"}}"#,
+        )
+        .expect("write upgrades");
+        fs::write(paths.path(invalid_file), b"[]").expect("write wrong top-level shape");
+
+        let report = StateStore::new(paths.clone()).load();
+
+        let issue = report
+            .issues
+            .iter()
+            .find(|issue| issue.file == invalid_file)
+            .unwrap_or_else(|| panic!("missing invalid-shape issue for {invalid_file}"));
+        assert_eq!(issue.kind, LoadIssueKind::InvalidShape);
+        assert_eq!(issue.path, paths.path(invalid_file));
+        assert!(issue.detail.contains("expected a JSON object"));
+        assert_eq!(
+            report.state.health_backoff.contains_key("healthy"),
+            invalid_file != StateFile::HealthBackoff
+        );
+        assert_eq!(
+            report.state.known_container_ids.contains("known-id"),
+            invalid_file != StateFile::KnownContainers
+        );
+        assert_eq!(
+            report.state.upgrades.contains_key("upgrade-id"),
+            invalid_file != StateFile::Upgrades
+        );
+    }
+}
+
+#[test]
+fn upgrade_non_object_entries_are_counted_while_valid_entry_survives() {
+    let directory = TestDirectory::new();
+    let paths = StatePaths::from_primary(
+        directory
+            .path()
+            .join("state.json")
+            .to_string_lossy()
+            .into_owned(),
+    );
+    fs::write(
+        &paths.upgrades,
+        br#"{
+            "null-entry":null,
+            "array-entry":[],
+            "valid-entry":{"status":"failed","base_name":"app"}
+        }"#,
+    )
+    .expect("write mixed upgrades");
+
+    let report = StateStore::new(paths).load();
+
+    assert_eq!(report.state.upgrades.len(), 1);
+    assert_eq!(report.state.upgrades["valid-entry"].status, "failed");
+    let issue = report
+        .issues
+        .iter()
+        .find(|issue| {
+            issue.file == StateFile::Upgrades && issue.kind == LoadIssueKind::IgnoredEntries
+        })
+        .expect("ignored-entry issue");
+    assert_eq!(issue.detail, "ignored 2 malformed state entries");
+}
+
+#[test]
 fn save_failures_are_reported_but_all_parts_are_attempted() {
     let files = FailingFiles::default();
     let store = StateStore::with_file_operations(

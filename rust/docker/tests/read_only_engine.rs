@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::io::BufReader;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{RootCertStore, ServerConfig};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -40,6 +42,7 @@ struct EngineState {
     initial_events: Vec<Value>,
     event_body_drops: Arc<AtomicUsize>,
     mutation_delay: Duration,
+    non_json_error: bool,
 }
 
 impl Default for EngineState {
@@ -52,6 +55,7 @@ impl Default for EngineState {
             initial_events: Vec::new(),
             event_body_drops: Arc::new(AtomicUsize::new(0)),
             mutation_delay: Duration::ZERO,
+            non_json_error: false,
         }
     }
 }
@@ -177,6 +181,7 @@ where
     }
 }
 
+#[allow(clippy::too_many_lines)]
 async fn handle(
     request: Request<hyper::body::Incoming>,
     state: EngineState,
@@ -247,6 +252,15 @@ async fn handle(
                 "FutureEngineField": {"Opaque": true}
             }),
         ),
+        "/containers/missing/json" if state.non_json_error => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header("content-type", "text/plain")
+            .body(
+                Full::new(Bytes::from_static(b"daemon detail unavailable"))
+                    .map_err(|error| match error {})
+                    .boxed_unsync(),
+            )
+            .expect("plain Engine error response"),
         "/containers/missing/json" => json_response(
             StatusCode::NOT_FOUND,
             json!({"message": "No such container: missing"}),
@@ -396,6 +410,57 @@ fn fixture_directory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
 }
 
+fn private_temp_directory(label: &str) -> PathBuf {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = std::env::temp_dir().join(format!(
+        "guerite-docker-{label}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("create private TLS directory");
+    path
+}
+
+async fn premature_response_server(status: StatusCode) -> (String, JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let address = listener.local_addr().expect("local address");
+    let task = tokio::spawn(async move {
+        let (mut stream, _) = tokio::time::timeout(Duration::from_secs(1), listener.accept())
+            .await
+            .expect("bounded accept")
+            .expect("accept premature client");
+        let mut request = vec![0_u8; 4096];
+        let mut read = 0;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !request[..read].windows(4).any(|value| value == b"\r\n\r\n") {
+                let count = stream
+                    .read(&mut request[read..])
+                    .await
+                    .expect("read request");
+                if count == 0 {
+                    break;
+                }
+                read += count;
+            }
+        })
+        .await
+        .expect("bounded request read");
+        let reason = status.canonical_reason().unwrap_or("Error");
+        let response = format!(
+            "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{{}}",
+            status.as_u16(),
+            reason
+        );
+        stream
+            .write_all(response.as_bytes())
+            .await
+            .expect("write response");
+        stream.shutdown().await.expect("close response stream");
+    });
+    (format!("http://{address}"), task)
+}
+
 fn tls_server_config(server: &Path, key: &Path, ca: &Path) -> ServerConfig {
     let mut certificates = BufReader::new(std::fs::File::open(server).expect("server certificate"));
     let server_certificates: Vec<CertificateDer<'static>> =
@@ -454,6 +519,82 @@ fn environment_mapping_is_allowlisted_and_tls_never_downgrades() {
         ClientOptions::from_environment_map([("DOCKER_HOST", "https://127.0.0.1:2376")])
             .expect_err("HTTPS without certificates must fail closed");
     assert_eq!(downgrade.kind(), ErrorKind::InvalidConfiguration);
+}
+
+#[tokio::test]
+async fn invalid_tls_material_is_rejected_before_any_connection() {
+    let fixture = fixture_directory();
+    for (label, bad_file, bad_bytes) in [
+        ("empty-ca", "ca.pem", Vec::new()),
+        (
+            "unparseable-ca",
+            "ca.pem",
+            b"-----BEGIN CERTIFICATE-----\n!!!not-base64!!!\n-----END CERTIFICATE-----\n".to_vec(),
+        ),
+        ("empty-key", "key.pem", Vec::new()),
+    ] {
+        let directory = private_temp_directory(label);
+        std::fs::copy(fixture.join("ca.pem"), directory.join("ca.pem")).unwrap();
+        std::fs::copy(fixture.join("cert.pem"), directory.join("cert.pem")).unwrap();
+        std::fs::copy(fixture.join("key.pem"), directory.join("key.pem")).unwrap();
+        std::fs::File::create(directory.join(bad_file))
+            .unwrap()
+            .write_all(&bad_bytes)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let options = ClientOptions {
+            host: format!("https://{}", listener.local_addr().unwrap()),
+            timeout: Duration::from_millis(100),
+            tls: Some(TlsOptions::new(&directory)),
+            ..ClientOptions::default()
+        };
+        let error = tokio::time::timeout(Duration::from_secs(1), Client::connect(options))
+            .await
+            .expect("bounded TLS validation")
+            .expect_err(label);
+        assert_eq!(error.kind(), ErrorKind::InvalidConfiguration, "{label}");
+        if label == "unparseable-ca" {
+            assert!(
+                std::error::Error::source(&error).is_some(),
+                "malformed PEM must exercise parser error, not zero-roots fallback"
+            );
+        } else {
+            assert!(
+                std::error::Error::source(&error).is_none(),
+                "{label} should exercise the missing/empty material branch"
+            );
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err(),
+            "{label} attempted a connection before rejecting TLS material"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn premature_success_and_error_bodies_are_transport_failures() {
+    for status in [StatusCode::OK, StatusCode::INTERNAL_SERVER_ERROR] {
+        let (endpoint, task) = premature_response_server(status).await;
+        let error = tokio::time::timeout(
+            Duration::from_secs(1),
+            Client::connect(ClientOptions {
+                host: endpoint,
+                timeout: Duration::from_millis(500),
+                ..ClientOptions::default()
+            }),
+        )
+        .await
+        .expect("bounded premature-body collection")
+        .expect_err("incomplete body must fail");
+        assert_eq!(error.kind(), ErrorKind::Transport, "status {status}");
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("bounded fixture cleanup")
+            .expect("fixture task");
+    }
 }
 
 #[tokio::test]
@@ -579,6 +720,22 @@ async fn not_found_is_classified_and_request_data_remains_available() {
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert!(!error.is_retryable());
     assert!(error.to_string().contains("404"));
+}
+
+#[tokio::test]
+async fn non_json_engine_error_preserves_plain_text_fallback() {
+    let fake = FakeServer::tcp(EngineState {
+        non_json_error: true,
+        ..EngineState::default()
+    })
+    .await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+    let error = client
+        .inspect_container("missing")
+        .await
+        .expect_err("plain-text 404");
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert!(error.to_string().contains("daemon detail unavailable"));
 }
 
 #[tokio::test]

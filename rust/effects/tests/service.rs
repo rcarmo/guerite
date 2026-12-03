@@ -1320,17 +1320,8 @@ async fn running_replacement_is_rejected_before_any_mutation() {
 }
 
 #[tokio::test]
-async fn complete_evidence_with_drift_or_unhealthy_old_never_deletes_replacement() {
-    for drift in [
-        "replacement-running",
-        "replacement-name",
-        "replacement-image",
-        "old-health",
-        "old-health-malformed",
-        "old-paused",
-        "old-restarting",
-        "old-status",
-    ] {
+async fn restore_or_final_cleanup_engine_error_preserves_complete_journal() {
+    for failure_path in ["/containers/old-id/rename", "/containers/replacement-id"] {
         let fake = FakeMutation::default();
         let old_temp = "app-guerite-old-old-id";
         let new_temp = "app-guerite-new-old-id";
@@ -1338,46 +1329,36 @@ async fn complete_evidence_with_drift_or_unhealthy_old_never_deletes_replacement
             "old-id".into(),
             json!({
                 "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
-                "Config": {"Labels": {}}, "State": {"Running": false}
+                "Config": {"Labels": {}},
+                "State": {"Running": false, "Status": "exited"}
             }),
         );
+        fake.reinspection_overrides
+            .lock()
+            .expect("old final")
+            .insert(
+                "old-id".into(),
+                json!({
+                    "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+                    "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
+                    "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
+                }),
+            );
         fake.inspections.lock().expect("inspect").insert(
             "replacement-id".into(),
             json!({
                 "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
-                "Config": {"Labels": {}}, "State": {"Running": false}
+                "Config": {"Labels": {}},
+                "State": {"Running": false, "Status": "exited"}
             }),
         );
-        let mut old_final = json!({
-            "Id": "old-id", "Name": "/app", "Image": "sha256:old",
-            "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
-            "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
-        });
-        let mut replacement_final = json!({
-            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
-            "Config": {"Labels": {}}, "State": {"Running": false}
-        });
-        match drift {
-            "replacement-running" => replacement_final["State"]["Running"] = json!(true),
-            "replacement-name" => replacement_final["Name"] = json!("/other"),
-            "replacement-image" => replacement_final["Image"] = json!("sha256:other"),
-            "old-health" => old_final["State"]["Health"]["Status"] = json!("unhealthy"),
-            "old-health-malformed" => old_final["State"]["Health"] = json!("healthy"),
-            "old-paused" => old_final["State"]["Paused"] = json!(true),
-            "old-restarting" => old_final["State"]["Restarting"] = json!(true),
-            "old-status" => old_final["State"]["Status"] = json!("paused"),
-            _ => unreachable!(),
-        }
-        fake.reinspection_overrides
+        fake.error_paths
             .lock()
-            .expect("overrides")
-            .insert("old-id".into(), old_final);
-        fake.reinspection_overrides
-            .lock()
-            .expect("overrides")
-            .insert("replacement-id".into(), replacement_final);
+            .expect("failure paths")
+            .insert(failure_path.into());
         let temp = tempfile::tempdir().expect("temp");
-        let service = service(&fake, store(&temp));
+        let state_store = store(&temp);
+        let service = service(&fake, state_store.clone());
         let mut state = MonitorState::default();
         state.upgrades.insert(
             "old-id".into(),
@@ -1393,14 +1374,215 @@ async fn complete_evidence_with_drift_or_unhealthy_old_never_deletes_replacement
             },
         );
 
-        let _ = service.recover("stalled-upgrades", &mut state).await;
-        assert!(state.upgrades.contains_key("old-id"), "{drift}");
-        assert!(
-            requests(&fake)
-                .iter()
-                .all(|request| request.method != http::Method::DELETE),
-            "{drift}"
+        state_store
+            .save_upgrades(&state)
+            .expect("seed durable upgrade");
+        let mut state = state_store.load().state;
+        let persisted_before = state.upgrades["old-id"].clone();
+        let events = service
+            .recover("stalled-upgrades", &mut state)
+            .await
+            .expect("transport failure is a safe hold");
+        assert_eq!(events.len(), 1);
+        assert!(events[0].contains("manual intervention"));
+        assert!(events[0].contains("old-id"));
+        assert_eq!(state.upgrades["old-id"], persisted_before);
+        assert_eq!(
+            state_store.load().state.upgrades["old-id"],
+            persisted_before
         );
+        let requests = requests(&fake);
+        if failure_path.ends_with("/rename") {
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.method != http::Method::GET)
+                    .map(|request| request.path.as_str())
+                    .collect::<Vec<_>>(),
+                ["/containers/old-id/rename"]
+            );
+        } else {
+            let mutations: Vec<_> = requests
+                .iter()
+                .filter(|request| request.method != http::Method::GET)
+                .collect();
+            assert_eq!(mutations.len(), 3);
+            assert_eq!(mutations[0].path, "/containers/old-id/rename");
+            assert_eq!(mutations[1].path, "/containers/old-id/start");
+            assert_eq!(mutations[2].path, "/containers/replacement-id");
+            assert_eq!(mutations[2].method, http::Method::DELETE);
+            assert!(
+                mutations[2]
+                    .query
+                    .contains(&("force".into(), "false".into()))
+            );
+        }
+    }
+}
+
+fn recovery_drift_fixture(drift: &str) -> FakeMutation {
+    let fake = FakeMutation::default();
+    let old_temp = "app-guerite-old-old-id";
+    let new_temp = "app-guerite-new-old-id";
+    fake.inspections.lock().expect("inspect").insert(
+        "old-id".into(),
+        json!({
+            "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
+            "Config": {"Labels": {}},
+            "State": {"Running": false, "Status": "exited"}
+        }),
+    );
+    fake.inspections.lock().expect("inspect").insert(
+        "replacement-id".into(),
+        json!({
+            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+            "Config": {"Labels": {}},
+            "State": {"Running": false, "Status": "exited"}
+        }),
+    );
+    let mut old_final = json!({
+        "Id": "old-id", "Name": "/app", "Image": "sha256:old",
+        "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
+        "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
+    });
+    let mut replacement_final = json!({
+        "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
+        "Config": {"Labels": {}},
+        "State": {"Running": false, "Status": "exited"}
+    });
+    match drift {
+        "replacement-running" => replacement_final["State"]["Running"] = json!(true),
+        "replacement-name" => replacement_final["Name"] = json!("/other"),
+        "replacement-image" => replacement_final["Image"] = json!("sha256:other"),
+        "old-health" => old_final["State"]["Health"]["Status"] = json!("unhealthy"),
+        "old-health-malformed" => old_final["State"]["Health"] = json!("healthy"),
+        "old-paused" => old_final["State"]["Paused"] = json!(true),
+        "old-restarting" => old_final["State"]["Restarting"] = json!(true),
+        "old-status" => old_final["State"]["Status"] = json!("paused"),
+        "old-final-null" => old_final = Value::Null,
+        "replacement-final-malformed" => {
+            replacement_final = json!({
+                "Id": "replacement-id", "Name": format!("/{new_temp}"),
+                "Image": "sha256:new", "State": "not-an-object"
+            });
+        }
+        _ => unreachable!(),
+    }
+    fake.reinspection_overrides
+        .lock()
+        .expect("overrides")
+        .insert("old-id".into(), old_final);
+    fake.reinspection_overrides
+        .lock()
+        .expect("overrides")
+        .insert("replacement-id".into(), replacement_final);
+    fake
+}
+
+async fn assert_recovery_drift_held(drift: &str) {
+    let old_temp = "app-guerite-old-old-id";
+    let new_temp = "app-guerite-new-old-id";
+    let fake = recovery_drift_fixture(drift);
+    let temp = tempfile::tempdir().expect("temp");
+    let service = service(&fake, store(&temp));
+    let mut state = MonitorState::default();
+    state.health_backoff.insert(
+        "old-id".into(),
+        chrono::DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z")
+            .expect("backoff")
+            .with_timezone(&chrono::Utc),
+    );
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some(old_temp.into()),
+            replacement_temp_name: Some(new_temp.into()),
+        },
+    );
+
+    let events = service
+        .recover("stalled-upgrades", &mut state)
+        .await
+        .expect("drift is held or restored fail-closed");
+    let requests = requests(&fake);
+    assert!(state.upgrades.contains_key("old-id"), "{drift}");
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path == "/containers/old-id/json")
+            .count(),
+        2,
+        "{drift}: initial and post-restore proof must both occur"
+    );
+    let replacement_proofs = if drift.starts_with("replacement-") {
+        2
+    } else {
+        1
+    };
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request.path == "/containers/replacement-id/json")
+            .count(),
+        replacement_proofs,
+        "{drift}: final replacement proof follows only a healthy old proof"
+    );
+    let rename = requests
+        .iter()
+        .find(|request| request.path == "/containers/old-id/rename")
+        .expect("restore rename after valid initial evidence");
+    assert_eq!(rename.method, http::Method::POST);
+    assert!(
+        requests
+            .iter()
+            .any(|request| request.path == "/containers/old-id/start")
+    );
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.method != http::Method::DELETE),
+        "{drift}"
+    );
+    assert_eq!(events.len(), 1, "{drift}");
+    assert!(events[0].contains("manual intervention"), "{drift}");
+    assert!(state.health_backoff.contains_key("old-id"), "{drift}");
+    assert_eq!(state.upgrades["old-id"].status, "in-progress", "{drift}");
+    assert_eq!(
+        state.upgrades["old-id"].replacement_id.as_deref(),
+        Some("replacement-id"),
+        "{drift}"
+    );
+}
+
+#[tokio::test]
+async fn final_replacement_drift_never_deletes_replacement() {
+    for drift in [
+        "replacement-running",
+        "replacement-name",
+        "replacement-image",
+        "replacement-final-malformed",
+    ] {
+        assert_recovery_drift_held(drift).await;
+    }
+}
+
+#[tokio::test]
+async fn unhealthy_or_missing_old_proof_never_deletes_replacement() {
+    for drift in [
+        "old-health",
+        "old-health-malformed",
+        "old-paused",
+        "old-restarting",
+        "old-status",
+        "old-final-null",
+    ] {
+        assert_recovery_drift_held(drift).await;
     }
 }
 
