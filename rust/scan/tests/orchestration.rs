@@ -583,6 +583,42 @@ async fn dry_run_monitor_only_hooks_prune_detect_and_notifications_are_effects()
 }
 
 #[tokio::test]
+async fn rolling_restart_ties_are_stable_across_docker_list_orders() {
+    let settings = Settings {
+        rolling_restart: true,
+        ..settings()
+    };
+    for names in [["alpha", "zeta"], ["zeta", "alpha"]] {
+        let mut fake = FakeEngine::new();
+        let discovered = names
+            .into_iter()
+            .map(|name| {
+                container(
+                    name,
+                    [
+                        (settings.restart_label.as_str(), "* * * * *"),
+                        ("com.docker.compose.project", "stack"),
+                    ],
+                )
+            })
+            .collect();
+        fake.lists
+            .insert(settings.restart_label.clone(), Ok(discovered));
+        let mut state = ScanState::default();
+        Scan::new(&fake, &settings, &mut state, now(), "host")
+            .run_once()
+            .await
+            .expect("scan");
+        let actions: Vec<_> = fake
+            .calls()
+            .into_iter()
+            .filter(|call| call.starts_with("action:"))
+            .collect();
+        assert_eq!(actions, ["action:Restart:alpha:notify=false"]);
+    }
+}
+
+#[tokio::test]
 async fn rolling_slot_is_consumed_only_by_success_and_stale_retry_is_cleared() {
     let mut settings = Settings {
         rolling_restart: true,

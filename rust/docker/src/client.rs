@@ -17,6 +17,7 @@ use tokio::time::{Instant, Sleep, sleep, timeout};
 use tokio_util::io::StreamReader;
 use tokio_util::sync::CancellationToken;
 
+use crate::config::DockerClientConfig;
 use crate::error::{DockerError, ErrorKind};
 use crate::model::{
     ContainerInspect, ContainerSummary, DockerEvent, EventOptions, ImageInspect, ImageSummary,
@@ -24,7 +25,7 @@ use crate::model::{
 };
 use crate::options::{ApiVersion, ClientOptions, MINIMUM_DOCKER_API_VERSION, ParsedHost};
 use crate::transport::{
-    RawTransport, json_body, ndjson_body, response_headers, version_from_response,
+    RawTransport, check_pull_stream, json_body, response_headers, version_from_response,
 };
 
 #[derive(Clone, Debug)]
@@ -33,14 +34,24 @@ pub struct Client {
     raw: Arc<RawTransport>,
     timeout: Duration,
     api_version: ApiVersion,
+    config: Arc<DockerClientConfig>,
 }
 
 impl Client {
+    pub async fn connect_with_docker_config(options: ClientOptions) -> Result<Self, DockerError> {
+        let config = DockerClientConfig::load(options.host.clone());
+        let mut client = Self::connect(options).await?;
+        client.config = Arc::new(config);
+        Ok(client)
+    }
+
     pub async fn connect(options: ClientOptions) -> Result<Self, DockerError> {
         let parsed = options.parsed_host()?;
         let raw = Arc::new(RawTransport::new(parsed.clone())?);
         let version_document = timeout(options.timeout, async {
-            let response = raw.send(Method::GET, "/version", &[], None, None).await?;
+            let response = raw
+                .send(Method::GET, "/version", &[], None, None, None)
+                .await?;
             json_body(response).await
         })
         .await
@@ -107,6 +118,7 @@ impl Client {
             raw,
             timeout: options.timeout,
             api_version,
+            config: Arc::default(),
         })
     }
 
@@ -135,7 +147,14 @@ impl Client {
         timeout(deadline, async {
             let response = self
                 .raw
-                .send(request.method, &path, &request.query, body.as_deref(), None)
+                .send(
+                    request.method,
+                    &path,
+                    &request.query,
+                    body.as_deref(),
+                    None,
+                    None,
+                )
                 .await?;
             let status = response.status().as_u16();
             let headers = response_headers(response.headers());
@@ -157,13 +176,14 @@ impl Client {
         from_image: &str,
         tag: Option<&str>,
         request_timeout: Option<Duration>,
-    ) -> Result<Vec<serde_json::Value>, DockerError> {
+    ) -> Result<(), DockerError> {
         let mut query = vec![("fromImage".into(), from_image.to_owned())];
         if let Some(tag) = tag {
             query.push(("tag".into(), tag.to_owned()));
         }
         let deadline = request_timeout.unwrap_or(self.timeout);
         timeout(deadline, async {
+            let auth = self.config.registry_header(from_image).await?;
             let response = self
                 .raw
                 .send(
@@ -172,9 +192,10 @@ impl Client {
                     &query,
                     None,
                     None,
+                    auth,
                 )
                 .await?;
-            ndjson_body(response).await
+            check_pull_stream(response).await
         })
         .await
         .map_err(|error| {
@@ -229,7 +250,7 @@ pub trait MutationEngine: Send + Sync {
         from_image: &str,
         tag: Option<&str>,
         timeout: Option<Duration>,
-    ) -> Result<Vec<serde_json::Value>, DockerError>;
+    ) -> Result<(), DockerError>;
 
     async fn prune_images(
         &self,
@@ -247,9 +268,10 @@ impl MutationEngine for Client {
     async fn create_container(
         &self,
         name: &str,
-        body: serde_json::Value,
+        mut body: serde_json::Value,
         timeout: Option<Duration>,
     ) -> Result<serde_json::Value, DockerError> {
+        self.config.apply_proxy_defaults(&mut body);
         let mut request = RawRequest::post("/containers/create", body).with_query("name", name);
         request.timeout = timeout;
         Ok(self.request(request).await?.body)
@@ -260,7 +282,7 @@ impl MutationEngine for Client {
         from_image: &str,
         tag: Option<&str>,
         timeout: Option<Duration>,
-    ) -> Result<Vec<serde_json::Value>, DockerError> {
+    ) -> Result<(), DockerError> {
         Self::pull_image(self, from_image, tag, timeout).await
     }
 
@@ -356,7 +378,7 @@ impl ReadEngine for Client {
         let stream = async_stream::stream! {
             let response = tokio::select! {
                 () = stream_cancellation.cancelled() => return,
-                result = raw.send(Method::GET, &path, &query, None, None) => result,
+                result = raw.send(Method::GET, &path, &query, None, None, None) => result,
             };
             let response = match response {
                 Ok(response) => response,

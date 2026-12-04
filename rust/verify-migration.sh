@@ -257,6 +257,9 @@ PY
             2>&1 | tee "$CURRENT_RECEIPTS/scenario-$name-candidate.log"
         test -f "$SCENARIO_DIR/$name/candidate.json"
     done
+    (cd "$ROOT" && PYTHONDONTWRITEBYTECODE=1 "$PYTHON" rust/scenarios/test_audit_compatibility.py \
+        --candidate "$CANDIDATE" --output "$CURRENT_RECEIPTS/audit-compatibility.json") \
+        2>&1 | tee "$CURRENT_RECEIPTS/audit-compatibility.log"
     mkdir -p "$CURRENT_RECEIPTS/native-http"
     GUERITE_REPLAY_RECEIPTS="$CURRENT_RECEIPTS/native-http" \
         "$ROOT/rust/verify-native-replay.sh" "$CANDIDATE" \

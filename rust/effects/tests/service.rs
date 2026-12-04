@@ -180,8 +180,8 @@ impl MutationEngine for FakeMutation {
         _from_image: &str,
         _tag: Option<&str>,
         _timeout: Option<Duration>,
-    ) -> Result<Vec<Value>, DockerError> {
-        Ok(Vec::new())
+    ) -> Result<(), DockerError> {
+        Ok(())
     }
 
     async fn prune_images(

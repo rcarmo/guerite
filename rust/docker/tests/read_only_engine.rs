@@ -43,6 +43,7 @@ struct EngineState {
     event_body_drops: Arc<AtomicUsize>,
     mutation_delay: Duration,
     non_json_error: bool,
+    pull_frames: Option<Vec<Bytes>>,
 }
 
 impl Default for EngineState {
@@ -56,6 +57,7 @@ impl Default for EngineState {
             event_body_drops: Arc::new(AtomicUsize::new(0)),
             mutation_delay: Duration::ZERO,
             non_json_error: false,
+            pull_frames: None,
         }
     }
 }
@@ -326,6 +328,15 @@ async fn mutation_response(
         (Method::DELETE, "/containers/container-123")
         | (Method::POST, "/containers/stopped-123/start") => {
             json_response(StatusCode::NO_CONTENT, Value::Null)
+        }
+        (Method::POST, "/images/create") if state.pull_frames.is_some() => {
+            let frames = state
+                .pull_frames
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|bytes| Ok::<_, Infallible>(Frame::data(bytes)));
+            Response::new(StreamBody::new(futures_util::stream::iter(frames)).boxed_unsync())
         }
         (Method::POST, "/images/create") => Response::builder()
             .status(StatusCode::OK)
@@ -882,6 +893,56 @@ async fn event_default_waits_indefinitely_and_cancellation_drops_private_body() 
 }
 
 #[tokio::test]
+async fn pull_validates_split_and_bounded_progress_records_without_logging_payloads() {
+    let good = vec![
+        Bytes::from_static(b"{\"sta"),
+        Bytes::from_static(b"tus\":\"done\"}\r\n\n{\"status\":\"done\"}"),
+    ];
+    let fake = FakeServer::tcp(EngineState {
+        pull_frames: Some(good),
+        ..EngineState::default()
+    })
+    .await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+    client
+        .pull_image("example/app", None, None)
+        .await
+        .expect("split valid records");
+
+    for (frames, kind) in [
+        (
+            vec![
+                Bytes::from_static(b"{\"status\":\"running\"}\n{\"error\":\"secret-fixture"),
+                Bytes::from_static(b"\"}\n"),
+            ],
+            ErrorKind::Server,
+        ),
+        (
+            vec![Bytes::from_static(b"[\"secret-fixture\"]\n")],
+            ErrorKind::Decode,
+        ),
+        (vec![Bytes::from_static(b"\r\n\n")], ErrorKind::Decode),
+        (
+            vec![Bytes::from(vec![b'x'; 1024 * 1024 + 1])],
+            ErrorKind::Decode,
+        ),
+    ] {
+        let fake = FakeServer::tcp(EngineState {
+            pull_frames: Some(frames),
+            ..EngineState::default()
+        })
+        .await;
+        let client = Client::connect(fake.options()).await.expect("connect");
+        let error = client
+            .pull_image("example/app", None, None)
+            .await
+            .expect_err("invalid stream");
+        assert_eq!(error.kind(), kind);
+        assert!(!format!("{error:?} {error}").contains("secret-fixture"));
+    }
+}
+
+#[tokio::test]
 async fn raw_mutations_create_pull_prune_delete_and_custom_timeout_share_transport() {
     let fake = FakeServer::tcp(EngineState::default()).await;
     let client = Client::connect(fake.options()).await.expect("connect");
@@ -896,12 +957,10 @@ async fn raw_mutations_create_pull_prune_delete_and_custom_timeout_share_transpo
         .expect("create");
     assert_eq!(created["Id"], "created-id");
 
-    let pull = client
+    client
         .pull_image("example/app", Some("new"), Some(Duration::from_secs(1)))
         .await
-        .expect("pull");
-    assert_eq!(pull.len(), 2);
-    assert_eq!(pull[1]["status"], "Done");
+        .expect("pull streamed to completion");
 
     let pruned = client
         .prune_images(json!({"dangling": ["false"]}), None)

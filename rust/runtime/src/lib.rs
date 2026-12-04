@@ -97,7 +97,7 @@ pub struct RealDockerConnector;
 #[async_trait]
 impl DockerConnector for RealDockerConnector {
     async fn connect(&self, options: ClientOptions) -> Result<Client, DockerError> {
-        Client::connect(options).await
+        Client::connect_with_docker_config(options).await
     }
 }
 

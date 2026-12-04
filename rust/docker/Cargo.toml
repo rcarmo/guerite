@@ -14,6 +14,7 @@ path = "src/lib.rs"
 [dependencies]
 async-stream = "0.3.6"
 async-trait = "0.1.89"
+base64 = "0.22.1"
 bollard = { version = "0.22.0", default-features = false, features = ["http", "pipe", "ssl"] }
 bytes = "1.11.0"
 futures-core = "0.3.31"
@@ -29,7 +30,7 @@ rustls-pemfile = "2.2.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 thiserror = "2.0.17"
-tokio = { version = "1.48.0", features = ["io-util", "macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.48.0", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = { version = "0.7.17", features = ["io", "rt"] }
 url = "2.5.7"
 

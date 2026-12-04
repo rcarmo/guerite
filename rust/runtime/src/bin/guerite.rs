@@ -38,7 +38,7 @@ impl RuntimeFactory for UnavailableFactory {
         _context: AssemblyContext,
     ) -> Result<ProductionAssembly<Self::Scanner>, RuntimeError> {
         Err(RuntimeError::ProductionAssembly(
-            "link a rust/production factory implementing RuntimeFactory before running guerite"
+            "this scaffold only validates configuration; build the native binary with cargo build --locked --manifest-path rust/assembly/Cargo.toml --bin guerite"
                 .into(),
         ))
     }

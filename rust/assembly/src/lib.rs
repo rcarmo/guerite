@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -60,6 +61,7 @@ struct OwnedRuntimeState {
 struct ExpectedRuntime {
     config: guerite_native::ExpectedContainersConfig,
     store: ExpectedStateStore,
+    disabled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl fmt::Debug for ProductionScanner {
@@ -101,6 +103,18 @@ impl Scanner for ProductionScanner {
             }
         })?;
         drop(scan_engine);
+        for event in &report.trace {
+            match event {
+                guerite_scan::TraceEvent::DiscoveryFailed { label, .. } => {
+                    tracing::warn!(%label, "Docker container discovery failed");
+                }
+                guerite_scan::TraceEvent::EffectFailed { stage, recoverable } => {
+                    // Trace details may contain arbitrary text from Docker or a hook.
+                    tracing::warn!(%stage, recoverable, "monitor operation failed");
+                }
+                _ => {}
+            }
+        }
         if self
             .expected_started
             .compare_exchange(
@@ -112,7 +126,7 @@ impl Scanner for ProductionScanner {
             .is_ok()
         {
             self.reconcile_expected_locked(&mut state, request.clock, request.cancellation.clone())
-                .await?;
+                .await;
         }
         drop(state);
         Ok(RuntimeReport {
@@ -136,7 +150,7 @@ impl Scanner for ProductionScanner {
     async fn expected_tick(&self, request: ScanRequest) -> Result<(), RuntimeError> {
         let mut state = self.state.lock().await;
         self.reconcile_expected_locked(&mut state, request.clock, request.cancellation)
-            .await?;
+            .await;
         drop(state);
         Ok(())
     }
@@ -148,10 +162,33 @@ impl ProductionScanner {
         state: &mut OwnedRuntimeState,
         clock: guerite_schedule::Clock,
         cancellation: tokio_util::sync::CancellationToken,
-    ) -> Result<(), RuntimeError> {
+    ) {
         let Some(expected) = &self.expected else {
-            return Ok(());
+            return;
         };
+        if expected.disabled.load(Ordering::Acquire) {
+            return;
+        }
+        if self
+            .try_reconcile_expected(expected, state, clock, cancellation)
+            .await
+            .is_err()
+        {
+            expected.disabled.store(true, Ordering::Release);
+            tracing::error!(
+                path = %expected.store.path().display(),
+                "expected-container monitoring disabled after a reconciliation error; ordinary monitoring will continue"
+            );
+        }
+    }
+
+    async fn try_reconcile_expected(
+        &self,
+        expected: &ExpectedRuntime,
+        state: &mut OwnedRuntimeState,
+        clock: guerite_schedule::Clock,
+        cancellation: tokio_util::sync::CancellationToken,
+    ) -> Result<(), RuntimeError> {
         let now = chrono::DateTime::from_timestamp(clock.unix_seconds, 0)
             .ok_or_else(|| RuntimeError::Scan("expected clock is outside RFC 3339 range".into()))?;
         let report = self
@@ -259,7 +296,6 @@ impl ProductionScanner {
 pub struct AssemblyState {
     state: Arc<Mutex<OwnedRuntimeState>>,
     store: StateStore,
-    expected_store: Option<ExpectedStateStore>,
 }
 
 #[async_trait]
@@ -279,14 +315,8 @@ impl RuntimeState for AssemblyState {
                     .join("; "),
             ));
         }
-        if let Some(expected_store) = &self.expected_store {
-            let state = self.state.lock().await;
-            if !state.expected.is_empty() {
-                expected_store
-                    .save(&state.expected)
-                    .map_err(|error| RuntimeError::Scan(error.to_string()))?;
-            }
-        }
+        // Expected transitions are committed at the point of change. Rewriting
+        // the sidecar here could obscure the error that disabled that monitor.
         Ok(())
     }
 }
@@ -337,13 +367,17 @@ where
         let expected = if let Some(config) = expected_config {
             let store = ExpectedStateStore::from_primary(&paths.state.health_backoff)
                 .map_err(|error| RuntimeError::ProductionAssembly(error.to_string()))?;
-            let journal = store.load().map_err(|error| {
-                RuntimeError::ProductionAssembly(format!(
-                    "refusing malformed expected-container journal {}: {error}",
-                    store.path().display()
-                ))
-            })?;
-            Some((config, store, journal))
+            match store.load() {
+                Ok(journal) => Some((config, store, journal)),
+                Err(error) => {
+                    tracing::error!(
+                        path = %store.path().display(),
+                        error_kind = ?error.kind(),
+                        "expected-container monitoring disabled: cannot read its journal; ordinary monitoring will continue"
+                    );
+                    None
+                }
+            }
         } else {
             None
         };
@@ -388,6 +422,7 @@ where
         let expected_runtime = expected.as_ref().map(|(config, store, _)| ExpectedRuntime {
             config: config.clone(),
             store: store.clone(),
+            disabled: Arc::default(),
         });
         let scanner = ProductionScanner {
             engine,
@@ -400,7 +435,6 @@ where
         let runtime_state: Arc<dyn RuntimeState> = Arc::new(AssemblyState {
             state: state.clone(),
             store,
-            expected_store: expected.map(|(_, store, _)| store),
         });
         let gate: Arc<dyn EventGate> = Arc::new(AuthoritativeEventGate {
             state,

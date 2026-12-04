@@ -26,6 +26,7 @@ guerite-state = { path = "../state" }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["time"] }
+tracing = "0.1.44"
 
 [dev-dependencies]
 http = "1.4.0"

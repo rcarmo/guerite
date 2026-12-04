@@ -95,7 +95,11 @@ one durable exhaustion notice.
 Expected-container state uses a separate atomic, mode-0600 sidecar derived from the configured
 state filename: `state.json` becomes `state_expected.json` in the same directory. Parent-directory
 text is never rewritten. A missing sidecar starts empty. A symlink, non-file, hard-link alias,
-malformed JSON, unknown field, or unsupported version fails closed before Docker connection.
+malformed JSON, unknown field, or unsupported version disables expected-container monitoring for
+that process without modifying the sidecar. A sidecar error during reconciliation also disables
+expected monitoring. Ordinary scans continue. Inspect and repair the sidecar before restarting;
+failed evidence does not authorise Start or notification retries. The separate upgrade journal still
+blocks startup when its evidence cannot be read safely.
 
 Alert/recovery/failure notices are durably queued before the notifier is called. If enqueue succeeds,
 a crash before sink acceptance leaves the FIFO notice available for retry. A configured sink

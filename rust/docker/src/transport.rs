@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::CONTENT_TYPE;
-use http::{HeaderMap, Method, StatusCode, Uri};
-use http_body_util::{BodyExt, Full};
+use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::Request;
 use hyper::body::Incoming;
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -151,12 +151,17 @@ impl RawTransport {
         query: &[(String, String)],
         body: Option<&[u8]>,
         request_timeout: Option<Duration>,
+        registry_auth: Option<HeaderValue>,
     ) -> Result<http::Response<Incoming>, DockerError> {
         let target = self.path(path, query)?;
-        let request = Request::builder()
+        let mut builder = Request::builder()
             .method(method)
             .uri(target)
-            .header(CONTENT_TYPE, "application/json")
+            .header(CONTENT_TYPE, "application/json");
+        if let Some(auth) = registry_auth {
+            builder = builder.header("X-Registry-Auth", auth);
+        }
+        let request = builder
             .body(Full::new(Bytes::copy_from_slice(body.unwrap_or_default())))
             .map_err(|error| DockerError::new(ErrorKind::Transport, error.to_string()))?;
         let future = self.execute(request);
@@ -174,15 +179,21 @@ impl RawTransport {
             Ok(response)
         } else {
             let status = response.status();
-            let bytes = response
-                .into_body()
-                .collect()
-                .await
-                .map_err(|error| {
-                    DockerError::with_source(ErrorKind::Transport, error.to_string(), error)
-                })?
-                .to_bytes();
-            let message = parse_error_message(&bytes);
+            let message = if registry_request(path) {
+                // The daemon or registry can echo request data; never return it for pulls.
+                "Docker image pull rejected".to_owned()
+            } else {
+                let body = Limited::new(response.into_body(), 64 * 1024)
+                    .collect()
+                    .await
+                    .map_err(|_| {
+                        DockerError::new(
+                            ErrorKind::Transport,
+                            "Docker error body was truncated or exceeded its size limit",
+                        )
+                    })?;
+                parse_error_message(&body.to_bytes())
+            };
             Err(DockerError::response(status, message))
         }
     }
@@ -270,18 +281,76 @@ pub async fn json_body(response: http::Response<Incoming>) -> Result<Value, Dock
     serde_json::from_slice(&bytes).map_err(DockerError::from)
 }
 
-pub async fn ndjson_body(response: http::Response<Incoming>) -> Result<Vec<Value>, DockerError> {
-    let bytes = response
-        .into_body()
-        .collect()
-        .await
-        .map_err(|error| DockerError::with_source(ErrorKind::Transport, error.to_string(), error))?
-        .to_bytes();
-    bytes
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.is_empty())
-        .map(|line| serde_json::from_slice(line).map_err(DockerError::from))
-        .collect()
+fn registry_request(path: &str) -> bool {
+    path.ends_with("/images/create")
+}
+
+const MAX_PULL_RECORD_BYTES: usize = 1024 * 1024;
+
+pub async fn check_pull_stream(response: http::Response<Incoming>) -> Result<(), DockerError> {
+    let mut body = response.into_body();
+    let mut pending = Vec::new();
+    let mut seen_record = false;
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| {
+            DockerError::new(
+                ErrorKind::Transport,
+                "Docker image pull response ended unexpectedly",
+            )
+        })?;
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        for chunk in data.split_inclusive(|byte| *byte == b'\n') {
+            let complete = chunk.last() == Some(&b'\n');
+            let payload = if complete {
+                &chunk[..chunk.len() - 1]
+            } else {
+                chunk
+            };
+            if payload.len() > MAX_PULL_RECORD_BYTES - pending.len() {
+                return Err(DockerError::new(
+                    ErrorKind::Decode,
+                    "Docker pull record exceeded its size limit",
+                ));
+            }
+            pending.extend_from_slice(payload);
+            if complete {
+                seen_record |= validate_pull_record(&pending)?;
+                pending.clear();
+            }
+        }
+    }
+    seen_record |= validate_pull_record(&pending)?;
+    if !seen_record {
+        return Err(DockerError::new(
+            ErrorKind::Decode,
+            "Docker image pull returned no progress records",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_pull_record(line: &[u8]) -> Result<bool, DockerError> {
+    if line.iter().all(u8::is_ascii_whitespace) {
+        return Ok(false);
+    }
+    let record: serde_json::Map<String, Value> = serde_json::from_slice(line).map_err(|_| {
+        DockerError::new(
+            ErrorKind::Decode,
+            "Docker image pull returned an invalid progress record",
+        )
+    })?;
+    if ["error", "errorDetail"]
+        .iter()
+        .any(|key| record.get(*key).is_some_and(|value| !value.is_null()))
+    {
+        return Err(DockerError::new(
+            ErrorKind::Server,
+            "Docker image pull reported a stream error",
+        ));
+    }
+    Ok(true)
 }
 
 pub fn version_from_response(

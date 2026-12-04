@@ -136,6 +136,10 @@ pub enum TraceEvent {
         label: String,
         error: String,
     },
+    EffectFailed {
+        stage: String,
+        recoverable: bool,
+    },
     Detection {
         names: Vec<String>,
     },
@@ -449,7 +453,7 @@ impl<'a> Scan<'a> {
 
     async fn discover(&self, report: &mut ScanReport) -> (Vec<ScanContainer>, bool) {
         let mut found = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut positions = BTreeMap::new();
         let mut succeeded = false;
         for label in [
             &self.settings.update_label,
@@ -465,10 +469,13 @@ impl<'a> Scan<'a> {
                         count: containers.len(),
                     });
                     for container in containers {
-                        if container.view.labels.contains_key(label)
-                            && seen.insert(container.view.id.clone())
-                        {
-                            found.push(container);
+                        if container.view.labels.contains_key(label) {
+                            if let Some(position) = positions.get(&container.view.id) {
+                                found[*position] = container;
+                            } else {
+                                positions.insert(container.view.id.clone(), found.len());
+                                found.push(container);
+                            }
                         }
                     }
                 }
@@ -1212,6 +1219,10 @@ impl<'a> Scan<'a> {
             container: stage.into(),
             reason: error.message.clone(),
         });
+        report.trace.push(TraceEvent::EffectFailed {
+            stage: stage.into(),
+            recoverable: error.recoverable,
+        });
         if error.recoverable {
             Ok(())
         } else {
@@ -1275,6 +1286,13 @@ fn stable_order_by_compose(
             .map(|container| guerite_native::monitor::base_name(&container.view))
             .collect::<BTreeSet<_>>();
         let mut remaining = group;
+        // A rolling project can consume one action slot. Docker listing order
+        // and Python's set order are not reliable tie breakers.
+        if settings.rolling_restart {
+            remaining.sort_by_cached_key(|container| {
+                guerite_native::monitor::base_name(&container.view)
+            });
+        }
         let mut emitted = BTreeSet::new();
         while !remaining.is_empty() {
             let next = remaining.iter().position(|container| {

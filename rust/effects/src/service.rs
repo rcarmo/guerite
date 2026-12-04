@@ -593,10 +593,14 @@ impl EffectsService {
             )));
         }
         if request.kind == ActionKind::Restart {
-            self.engine
+            if let Err(error) = self
+                .engine
                 .restart_container(&request.container.view.id)
                 .await
-                .map_err(lifecycle_engine_error)?;
+            {
+                tracing::warn!(container = %base_name, kind = ?error.kind, "Docker restart failed");
+                return Err(lifecycle_engine_error(error));
+            }
             state.clear_restart_state(&request.container.view.id, &base_name);
             return Ok(ActionOutcome::success());
         }
@@ -674,6 +678,8 @@ impl EffectsService {
                 state.guerite_created.insert(new_id.clone());
             }
             state.clear_restart_state(&request.container.view.id, &base_name);
+        } else {
+            tracing::warn!(container = %base_name, point = ?outcome.failure_point, status = ?outcome.status, "container replacement failed");
         }
         Ok(ActionOutcome {
             succeeded: outcome.status == OutcomeStatus::Succeeded,

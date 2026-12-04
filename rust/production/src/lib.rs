@@ -341,8 +341,10 @@ impl DockerEffects for RealDockerEffects {
     async fn pull_image(&self, repository: &str, tag: &str) -> Result<(), String> {
         MutationEngine::pull_image(&self.client, repository, Some(tag), None)
             .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                tracing::warn!(kind = ?error.kind(), repository, "Docker image pull failed");
+                error.to_string()
+            })
     }
 
     async fn remove_image(&self, image_id: &str) -> Result<(), String> {
@@ -786,13 +788,18 @@ impl ScanEngine for ProductionScanEngine {
                 Vec::new()
             };
             let scan = map_scan_container(&summary, &mapped_inspection, image_tags)?;
-            self.inspections
-                .write()
-                .await
-                .insert(scan.view.id.clone(), mapped_inspection.lifecycle);
-            mapped.push(scan);
+            if scan.view.labels.contains_key(label) {
+                mapped.push((scan, mapped_inspection.lifecycle));
+            }
         }
-        Ok(mapped)
+        let mut inspections = self.inspections.write().await;
+        Ok(mapped
+            .into_iter()
+            .map(|(scan, inspection)| {
+                inspections.insert(scan.view.id.clone(), inspection);
+                scan
+            })
+            .collect())
     }
 
     async fn pull_image(&self, image_ref: &str) -> Result<Option<ImagePull>, EngineError> {

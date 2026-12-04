@@ -726,6 +726,38 @@ async fn malformed_upgrade_evidence_aborts_without_rewrite_or_scan() {
 }
 
 #[tokio::test]
+async fn malformed_expected_sidecar_is_preserved_and_does_not_stop_ordinary_restart() {
+    let docker = FakeDocker::start(FixtureMode::ScheduledRestart).await;
+    let temporary = tempfile::tempdir().expect("temporary state");
+    let state = temporary.path().join("guerite.json");
+    let sidecar = temporary.path().join("guerite_expected.json");
+    let evidence = br#"{"broken": no-json"#;
+    std::fs::write(&sidecar, evidence).expect("malformed expected evidence");
+
+    let output = spawn_binary(&docker, &state, true)
+        .wait_with_output()
+        .await
+        .expect("run-once output");
+    assert!(output.status.success(), "{:?}", output.status);
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(log.contains("expected-container monitoring disabled"));
+    assert_eq!(std::fs::read(sidecar).expect("preserved sidecar"), evidence);
+    let transcript = docker.transcript.lock().expect("transcript").clone();
+    assert_eq!(
+        transcript
+            .iter()
+            .filter(|entry| entry.contains("fixture-old-12345678/restart"))
+            .count(),
+        1
+    );
+    assert_eq!(expected_list_count(&transcript), 0);
+}
+
+#[tokio::test]
 async fn native_binary_executes_scheduled_restart_against_private_docker() {
     let docker = FakeDocker::start(FixtureMode::ScheduledRestart).await;
     let temporary = tempfile::tempdir().expect("temporary state");

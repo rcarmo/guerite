@@ -27,7 +27,7 @@ The scenario harness is under [`scenarios/`](scenarios/). Its four baseline case
 From the repository root:
 
 ```bash
-# Build/check the assembled candidate
+# Build/check the assembled candidate (do not run the rust/runtime scaffold)
 CARGO_TARGET_DIR=/tmp/guerite-assembly-target \
   cargo build --locked --manifest-path rust/assembly/Cargo.toml --bin guerite
 /tmp/guerite-assembly-target/debug/guerite --check
@@ -43,6 +43,19 @@ rust/verify-native-replay.sh /absolute/path/to/guerite
 ```
 
 `rust/verify-migration.sh` records separate oracle/candidate JSON and text reports, pins the four scenarios and 46 HTTP manifests, requires a directly witnessed native launch, and writes a PASS verdict only after the requested mode finishes. See [PARITY.md](PARITY.md) for exact receipt and approval boundaries.
+
+`rust/assembly` builds the native monitor. The similarly named binary under `rust/runtime` can
+validate configuration but cannot run the monitor. `rust/app` is the earlier Python launcher.
+
+The native candidate reads Docker client `config.json` from `$DOCKER_CONFIG` or `$HOME/.docker`.
+Registry credentials are scoped to the image registry. Named Docker credential helpers must be
+available on the monitor's `PATH`; they run without a shell. Pull failures stop the update even if
+the daemon serves an old cached tag. For recreate, per-daemon proxy settings take precedence over
+the default stanza, and explicit container environment keys take precedence over proxy defaults.
+
+With rolling restart enabled, Rust breaks ties between ready containers in the same Compose project
+by base name. Python's order for unrelated names is not stable. Declare a dependency when the order
+matters instead of relying on listing order.
 
 ## Current cut-over holds
 
