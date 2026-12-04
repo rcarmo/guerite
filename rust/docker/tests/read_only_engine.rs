@@ -26,8 +26,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use guerite_docker::{
-    Client, ClientOptions, DockerError, ErrorKind, EventOptions, ListOptions, MutationEngine,
-    RawRequest, ReadEngine, TlsOptions,
+    ApiVersion, Client, ClientOptions, DockerError, ErrorKind, EventOptions, ListOptions,
+    MutationEngine, RawRequest, ReadEngine, TlsOptions,
 };
 
 type BoxBody = UnsyncBoxBody<Bytes, Infallible>;
@@ -44,6 +44,7 @@ struct EngineState {
     mutation_delay: Duration,
     non_json_error: bool,
     pull_frames: Option<Vec<Bytes>>,
+    not_modified: Vec<&'static str>,
 }
 
 impl Default for EngineState {
@@ -58,6 +59,7 @@ impl Default for EngineState {
             mutation_delay: Duration::ZERO,
             non_json_error: false,
             pull_frames: None,
+            not_modified: Vec::new(),
         }
     }
 }
@@ -210,10 +212,21 @@ async fn handle(
     }
 
     let path = strip_api_version(&path).to_owned();
+    if state.not_modified.contains(&path.as_str()) {
+        return Ok(json_response(StatusCode::NOT_MODIFIED, Value::Null));
+    }
     if method != Method::GET {
         return Ok(mutation_response(method, &path, request, &state).await);
     }
     let response = match path.as_str() {
+        "/volumes" => json_response(StatusCode::OK, json!({"Volumes": [], "Warnings": []})),
+        "/guerite/test/oversize" => {
+            let chunk = Bytes::from(vec![b' '; 64 * 1024]);
+            let stream = futures_util::stream::iter(
+                (0..513).map(move |_| Ok::<_, Infallible>(Frame::data(chunk.clone()))),
+            );
+            Response::new(StreamBody::new(stream).boxed_unsync())
+        }
         "/containers/json" => {
             tokio::time::sleep(state.list_delay).await;
             let running = json!({
@@ -843,6 +856,88 @@ async fn daemon_minimum_above_negotiated_api_is_rejected() {
         .await
         .expect_err("impossible daemon version range rejected");
     assert_eq!(error.kind(), ErrorKind::UnsupportedApi);
+}
+
+#[tokio::test]
+async fn explicit_docker_api_version_has_to_fit_the_daemon_range() {
+    let fake = FakeServer::tcp(EngineState {
+        api_version: "1.43",
+        ..EngineState::default()
+    })
+    .await;
+    let mut options = fake.options();
+    options.api_version = Some(ApiVersion::parse("1.44").unwrap());
+    let error = Client::connect(options)
+        .await
+        .expect_err("override is above server maximum");
+    assert_eq!(error.kind(), ErrorKind::UnsupportedApi);
+    let mut options = fake.options();
+    options.api_version = Some(ApiVersion::parse("1.42").unwrap());
+    let client = Client::connect(options)
+        .await
+        .expect("supported explicit override");
+    let volumes = client
+        .request(RawRequest::get("/volumes"))
+        .await
+        .expect("versioned volume request");
+    assert_eq!(volumes.status, 200);
+    client
+        .request(RawRequest::get("/v1.41/volumes"))
+        .await
+        .expect("keep an explicit version prefix");
+    let requests = fake.state.requests.lock().unwrap().clone();
+    assert!(requests.iter().any(|request| request == "/v1.42/volumes"));
+    assert!(requests.iter().any(|request| request == "/v1.41/volumes"));
+}
+
+#[tokio::test]
+async fn not_modified_is_only_success_for_idempotent_start_and_stop() {
+    let fake = FakeServer::tcp(EngineState {
+        not_modified: vec![
+            "/containers/test/start",
+            "/containers/test/stop",
+            "/containers/create",
+            "/containers/test",
+            "/containers/test/rename",
+            "/containers/test/json",
+        ],
+        ..EngineState::default()
+    })
+    .await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+    for path in ["/containers/test/start", "/containers/test/stop"] {
+        let response = client
+            .request(RawRequest::post(path, Value::Null))
+            .await
+            .expect("already in the requested state");
+        assert_eq!(response.status, 304);
+    }
+    for request in [
+        RawRequest::post("/containers/create", json!({"Image": "example/private"})),
+        RawRequest::delete("/containers/test"),
+        RawRequest::post("/containers/test/rename", Value::Null),
+        RawRequest::get("/containers/test/json"),
+        RawRequest::get("/containers/test/start"),
+    ] {
+        let error = client
+            .request(request)
+            .await
+            .expect_err("304 cannot acknowledge this operation");
+        assert_eq!(error.kind(), ErrorKind::Transport);
+        assert!(error.message.contains("status code 304"));
+    }
+}
+
+#[tokio::test]
+async fn oversized_raw_json_fails_at_the_transport_boundary() {
+    let fake = FakeServer::tcp(EngineState::default()).await;
+    let client = Client::connect(fake.options()).await.expect("connect");
+    let error = client
+        .request(RawRequest::get("/guerite/test/oversize"))
+        .await
+        .expect_err("raw JSON response limit");
+    assert_eq!(error.kind(), ErrorKind::Transport);
+    assert!(error.to_string().contains("32 MiB"));
 }
 
 #[tokio::test]

@@ -154,6 +154,9 @@ impl RawTransport {
         registry_auth: Option<HeaderValue>,
     ) -> Result<http::Response<Incoming>, DockerError> {
         let target = self.path(path, query)?;
+        // Docker uses 304 to report that a requested start/stop is already
+        // satisfied. It is not a successful create, removal or other mutation.
+        let accepts_304 = method == Method::POST && idempotent_start_or_stop(path);
         let mut builder = Request::builder()
             .method(method)
             .uri(target)
@@ -175,7 +178,9 @@ impl RawTransport {
             })??,
             None => future.await?,
         };
-        if response.status().is_success() || response.status() == StatusCode::NOT_MODIFIED {
+        if response.status().is_success()
+            || (accepts_304 && response.status() == StatusCode::NOT_MODIFIED)
+        {
             Ok(response)
         } else {
             let status = response.status();
@@ -268,12 +273,18 @@ fn parse_error_message(bytes: &[u8]) -> String {
         .unwrap_or_else(|| "Docker Engine error".into())
 }
 
+const MAX_JSON_BODY_BYTES: usize = 32 * 1024 * 1024;
+
 pub async fn json_body(response: http::Response<Incoming>) -> Result<Value, DockerError> {
-    let bytes = response
-        .into_body()
+    let bytes = Limited::new(response.into_body(), MAX_JSON_BODY_BYTES)
         .collect()
         .await
-        .map_err(|error| DockerError::with_source(ErrorKind::Transport, error.to_string(), error))?
+        .map_err(|_| {
+            DockerError::new(
+                ErrorKind::Transport,
+                "Docker JSON body was truncated or exceeded its 32 MiB limit",
+            )
+        })?
         .to_bytes();
     if bytes.is_empty() {
         return Ok(Value::Null);
@@ -281,8 +292,33 @@ pub async fn json_body(response: http::Response<Incoming>) -> Result<Value, Dock
     serde_json::from_slice(&bytes).map_err(DockerError::from)
 }
 
+pub fn path_without_api_version(path: &str) -> &str {
+    let Some((version, _)) = path
+        .strip_prefix("/v")
+        .and_then(|path| path.split_once('/'))
+    else {
+        return path;
+    };
+    let Some((major, minor)) = version.split_once('.') else {
+        return path;
+    };
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    if numeric(major) && numeric(minor) {
+        &path[2 + version.len()..]
+    } else {
+        path
+    }
+}
+
+fn idempotent_start_or_stop(path: &str) -> bool {
+    let Some(path) = path_without_api_version(path).strip_prefix("/containers/") else {
+        return false;
+    };
+    matches!(path.split_once('/'), Some((id, "start" | "stop")) if !id.is_empty())
+}
+
 fn registry_request(path: &str) -> bool {
-    path.ends_with("/images/create")
+    path_without_api_version(path) == "/images/create"
 }
 
 const MAX_PULL_RECORD_BYTES: usize = 1024 * 1024;

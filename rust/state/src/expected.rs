@@ -1,13 +1,38 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::{StatePaths, atomic_write_json};
+use crate::persistence::{StatePaths, atomic_write_bytes};
 
 pub const EXPECTED_STATE_VERSION: u32 = 1;
+const MAX_JOURNAL_BYTES: usize = 16 * 1024 * 1024;
+
+fn journal_size_error() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "expected-container journal exceeds 16 MiB",
+    )
+}
+
+#[derive(Default)]
+struct JournalBuffer(Vec<u8>);
+
+impl Write for JournalBuffer {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if data.len() > MAX_JOURNAL_BYTES - self.0.len() {
+            return Err(journal_size_error());
+        }
+        self.0.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -188,8 +213,14 @@ impl ExpectedStateStore {
 
     pub fn load(&self) -> io::Result<ExpectedJournal> {
         self.ensure_safe_file()?;
-        match fs::read(&self.path) {
-            Ok(bytes) => {
+        match fs::File::open(&self.path) {
+            Ok(file) => {
+                let mut bytes = Vec::new();
+                file.take((MAX_JOURNAL_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)?;
+                if bytes.len() > MAX_JOURNAL_BYTES {
+                    return Err(journal_size_error());
+                }
                 let journal: ExpectedJournal = serde_json::from_slice(&bytes)
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
                 if journal.version != EXPECTED_STATE_VERSION {
@@ -216,7 +247,10 @@ impl ExpectedStateStore {
                 "refusing to persist unsupported expected-container journal version",
             ));
         }
-        atomic_write_json(&self.path, journal)
+        let mut bytes = JournalBuffer::default();
+        serde_json::to_writer(&mut bytes, journal)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        atomic_write_bytes(&self.path, &bytes.0)
     }
 
     fn ensure_safe_file(&self) -> io::Result<()> {
@@ -332,6 +366,42 @@ mod tests {
         fs::remove_file(store.path()).expect("remove hard link");
         symlink(directory.path().join("missing.json"), store.path()).expect("symlink");
         assert!(store.load().is_err());
+    }
+
+    #[test]
+    fn oversized_optional_sidecar_is_held_without_rewriting_valid_evidence() {
+        let directory = tempfile::tempdir().expect("temp");
+        let store =
+            ExpectedStateStore::from_primary(directory.path().join("state.json")).expect("store");
+        let mut journal = ExpectedJournal::default();
+        store.save(&journal).expect("initial sidecar");
+        let before = fs::read(store.path()).expect("journal bytes");
+        journal.pending_notifications.push(ExpectedNotice {
+            id: "notice".into(),
+            title: "fixture".into(),
+            body: "x".repeat(MAX_JOURNAL_BYTES),
+        });
+        let error = store
+            .save(&journal)
+            .expect_err("oversized journal must not replace stored data");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("16 MiB"));
+        assert_eq!(fs::read(store.path()).expect("held journal"), before);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(store.path())
+            .expect("private test sidecar");
+        file.set_len((MAX_JOURNAL_BYTES + 1) as u64)
+            .expect("oversized sparse file");
+        let error = store
+            .load()
+            .expect_err("read bound must precede JSON parsing");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("16 MiB"));
+        assert_eq!(
+            file.metadata().expect("preserved file").len(),
+            (MAX_JOURNAL_BYTES + 1) as u64
+        );
     }
 
     #[test]

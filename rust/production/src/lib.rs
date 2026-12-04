@@ -788,9 +788,9 @@ impl ScanEngine for ProductionScanEngine {
                 Vec::new()
             };
             let scan = map_scan_container(&summary, &mapped_inspection, image_tags)?;
-            if scan.view.labels.contains_key(label) {
-                mapped.push((scan, mapped_inspection.lifecycle));
-            }
+            // Return the fresh observation even when the list filter no longer
+            // matches. It may revoke an earlier discovery of the same ID.
+            mapped.push((scan, mapped_inspection.lifecycle));
         }
         let mut inspections = self.inspections.write().await;
         Ok(mapped

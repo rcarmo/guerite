@@ -234,6 +234,8 @@ pub trait ScanEngine: Send + Sync + std::fmt::Debug {
         Ok(())
     }
 
+    /// Observe containers returned by the label query. A fresh inspect may show
+    /// that the queried label was removed after listing.
     async fn list_by_label(&self, label: &str) -> Result<Vec<ScanContainer>, EngineError>;
     async fn pull_image(&self, image_ref: &str) -> Result<Option<ImagePull>, EngineError>;
     async fn action(
@@ -464,12 +466,13 @@ impl<'a> Scan<'a> {
         let mut found = Vec::new();
         let mut positions = BTreeMap::new();
         let mut succeeded = false;
-        for label in [
+        let monitored_labels = [
             &self.settings.update_label,
             &self.settings.restart_label,
             &self.settings.recreate_label,
             &self.settings.health_label,
-        ] {
+        ];
+        for label in monitored_labels {
             match self.engine.list_by_label(label).await {
                 Ok(containers) => {
                     succeeded = true;
@@ -478,13 +481,11 @@ impl<'a> Scan<'a> {
                         count: containers.len(),
                     });
                     for container in containers {
-                        if container.view.labels.contains_key(label) {
-                            if let Some(position) = positions.get(&container.view.id) {
-                                found[*position] = container;
-                            } else {
-                                positions.insert(container.view.id.clone(), found.len());
-                                found.push(container);
-                            }
+                        if let Some(position) = positions.get(&container.view.id) {
+                            found[*position] = container;
+                        } else if container.view.labels.contains_key(label) {
+                            positions.insert(container.view.id.clone(), found.len());
+                            found.push(container);
                         }
                     }
                 }
@@ -496,9 +497,12 @@ impl<'a> Scan<'a> {
         }
         let mut selected = found;
         selected.retain(|container| {
-            self.settings.scope.as_ref().is_none_or(|scope| {
-                container.view.labels.get(&self.settings.scope_label) == Some(scope)
-            })
+            monitored_labels
+                .iter()
+                .any(|label| container.view.labels.contains_key(*label))
+                && self.settings.scope.as_ref().is_none_or(|scope| {
+                    container.view.labels.get(&self.settings.scope_label) == Some(scope)
+                })
         });
         if !self.settings.include_containers.is_empty() {
             selected.retain(|container| {

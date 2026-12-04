@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::header::{ALLOW, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
-use axum::http::{HeaderValue, Method, Request, Response, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use axum::routing::any;
 use axum::serve::Listener;
 use std::fmt;
@@ -415,8 +415,8 @@ impl HttpApi {
         let decoded_path = decode_route_path(request.uri().path());
 
         match decoded_path.as_str() {
-            "/v1/update" => self.route_update(method, request.headers().get(AUTHORIZATION)),
-            "/v1/metrics" => self.route_metrics(method, request.headers().get(AUTHORIZATION)),
+            "/v1/update" => self.route_update(method, request.headers()),
+            "/v1/metrics" => self.route_metrics(method, request.headers()),
             _ => plain_response(
                 StatusCode::NOT_FOUND,
                 "404: Not Found",
@@ -425,12 +425,12 @@ impl HttpApi {
         }
     }
 
-    fn route_update(&self, method: Method, authorization: Option<&HeaderValue>) -> Response<Body> {
+    fn route_update(&self, method: Method, headers: &HeaderMap) -> Response<Body> {
         if method != Method::POST {
             return allowed_response(&[&Method::POST], method == Method::HEAD);
         }
 
-        if !self.authorized_from_value(authorization) {
+        if !self.authorized(headers) {
             return plain_response(StatusCode::UNAUTHORIZED, "unauthorized", false);
         }
 
@@ -438,7 +438,7 @@ impl HttpApi {
         plain_response(StatusCode::ACCEPTED, "scheduled", false)
     }
 
-    fn route_metrics(&self, method: Method, authorization: Option<&HeaderValue>) -> Response<Body> {
+    fn route_metrics(&self, method: Method, headers: &HeaderMap) -> Response<Body> {
         if method != Method::GET && method != Method::HEAD {
             return allowed_response(&[&Method::GET, &Method::HEAD], false);
         }
@@ -449,7 +449,7 @@ impl HttpApi {
                 method == Method::HEAD,
             );
         }
-        if !self.authorized_from_value(authorization) {
+        if !self.authorized(headers) {
             return plain_response(
                 StatusCode::UNAUTHORIZED,
                 "unauthorized",
@@ -464,14 +464,18 @@ impl HttpApi {
         )
     }
 
-    fn authorized_from_value(&self, authorization: Option<&HeaderValue>) -> bool {
-        let Some(expected) = self.inner.config.bearer_token.as_deref() else {
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        let Some(expected) = self
+            .inner
+            .config
+            .bearer_token
+            .as_deref()
+            .filter(|token| !token.is_empty())
+        else {
             return true;
         };
-        if expected.is_empty() {
-            return true;
-        }
-        let Some(authorization) = authorization else {
+        let mut values = headers.get_all(AUTHORIZATION).iter();
+        let (Some(authorization), None) = (values.next(), values.next()) else {
             return false;
         };
         let Some(token) = authorization.as_bytes().strip_prefix(b"Bearer ") else {

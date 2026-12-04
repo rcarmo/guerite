@@ -246,6 +246,39 @@ async fn discovery_uses_four_queries_deduplicates_and_survives_partial_failure()
 }
 
 #[tokio::test]
+async fn later_exact_inspection_revokes_an_earlier_update_even_if_the_query_label_was_removed() {
+    let settings = settings();
+    let earlier = container("api", [(settings.update_label.as_str(), "* * * * *")]);
+    for (latest, monitored) in [
+        (container("api", []), 0),
+        (
+            container("api", [(settings.health_label.as_str(), "0 1 * * *")]),
+            1,
+        ),
+    ] {
+        let mut fake = FakeEngine::new();
+        fake.lists
+            .insert(settings.update_label.clone(), Ok(vec![earlier.clone()]));
+        // The restart query selected this ID, but the newer inspect shows both
+        // Restart and Update are revoked. It must still supersede the first read.
+        fake.lists
+            .insert(settings.restart_label.clone(), Ok(vec![latest]));
+        let mut state = ScanState::default();
+        let report = Scan::new(&fake, &settings, &mut state, now(), "host")
+            .run_once()
+            .await
+            .unwrap();
+        assert_eq!(report.metrics.containers_scanned, monitored);
+        assert_eq!(report.metrics.containers_updated, 0);
+        assert!(
+            fake.calls()
+                .iter()
+                .all(|call| !call.starts_with("action:") && !call.starts_with("pull:"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn incomplete_first_discovery_does_not_seed_a_false_detection_baseline() {
     let settings = settings();
     let app = container("existing", [(settings.update_label.as_str(), "1 13 * * *")]);

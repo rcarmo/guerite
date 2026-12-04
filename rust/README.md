@@ -52,6 +52,12 @@ Registry credentials are scoped to the image registry. Named Docker credential h
 available on the monitor's `PATH`; they run without a shell. Pull failures stop the update even if
 the daemon serves an old cached tag. For recreate, per-daemon proxy settings take precedence over
 the default stanza, and explicit container environment keys take precedence over proxy defaults.
+An explicit Docker API version must fit the daemon's advertised range. Raw Docker JSON responses
+have a 32 MiB limit. Docker `304 Not Modified` acknowledges only an already-satisfied start or stop.
+
+When a bearer token is configured, the HTTP API requires exactly one `Authorization` header.
+During discovery, a newer inspection can revoke an earlier label even when a stale list query
+still returns the container.
 
 With rolling restart enabled, Rust breaks ties between ready containers in the same Compose project
 by base name. Python's order for unrelated names is not stable. Declare a dependency when the order

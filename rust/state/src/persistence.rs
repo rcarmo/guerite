@@ -591,7 +591,7 @@ pub fn atomic_write_json<T: Serialize>(path: impl AsRef<Path>, value: &T) -> io:
     atomic_write_bytes(path.as_ref(), &data)
 }
 
-fn atomic_write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(super) fn atomic_write_bytes(path: &Path, data: &[u8]) -> io::Result<()> {
     let directory = path.parent().unwrap_or_else(|| Path::new("."));
     let file_name = path
         .file_name()

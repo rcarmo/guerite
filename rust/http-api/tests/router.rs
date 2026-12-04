@@ -97,6 +97,41 @@ async fn bearer_tokens_are_compared_as_raw_utf8_bytes() {
     );
 }
 
+#[tokio::test]
+async fn duplicate_authorization_is_rejected_without_scheduling_an_update() {
+    let configured = app(true, Some("public-test-token"));
+    let updates = Arc::new(CoalescedUpdateSignal::new());
+    let secured = HttpApi::new(
+        configured.config().clone(),
+        updates.clone(),
+        Arc::new(MetricsStore::default()),
+    );
+    for (method, path) in [(Method::POST, "/v1/update"), (Method::GET, "/v1/metrics")] {
+        for extra in ["Bearer another-test-token", "Bearer public-test-token"] {
+            let mut request = request(method.clone(), path, Some("Bearer public-test-token"));
+            request
+                .headers_mut()
+                .append(AUTHORIZATION, HeaderValue::from_static(extra));
+            assert_eq!(
+                observe(secured.route(request)).await.status,
+                StatusCode::UNAUTHORIZED
+            );
+        }
+    }
+    assert!(!updates.take_pending());
+    assert_eq!(
+        observe(secured.route(request(
+            Method::POST,
+            "/v1/update",
+            Some("Bearer public-test-token")
+        )))
+        .await
+        .status,
+        StatusCode::ACCEPTED
+    );
+    assert!(updates.take_pending());
+}
+
 #[test]
 fn config_debug_redacts_bearer_tokens() {
     let config = HttpApiConfig {

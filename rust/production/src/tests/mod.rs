@@ -355,6 +355,22 @@ async fn maps_real_docker_shapes_and_preserves_raw_ids() {
 }
 
 #[tokio::test]
+async fn inspect_revocation_is_returned_even_when_the_list_filter_no_longer_matches() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (engine, _, _, _, _) = engine(directory.path());
+    let observed = engine
+        .list_by_label("guerite.health_check")
+        .await
+        .expect("fresh observation from stale list");
+    let [container] = observed.as_slice() else {
+        panic!("expected one inspection to reconcile the stale list");
+    };
+    assert_eq!(container.view.id, "sha256:container-raw");
+    assert!(!container.view.labels.contains_key("guerite.health_check"));
+    assert!(container.view.labels.contains_key("guerite.update"));
+}
+
+#[tokio::test]
 async fn background_state_save_failure_is_recoverable() {
     let directory = tempfile::tempdir().expect("tempdir");
     let production = ProductionSettings::new(settings(directory.path())).expect("settings");

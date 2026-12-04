@@ -25,7 +25,8 @@ use crate::model::{
 };
 use crate::options::{ApiVersion, ClientOptions, MINIMUM_DOCKER_API_VERSION, ParsedHost};
 use crate::transport::{
-    RawTransport, check_pull_stream, json_body, response_headers, version_from_response,
+    RawTransport, check_pull_stream, json_body, path_without_api_version, response_headers,
+    version_from_response,
 };
 
 #[derive(Clone, Debug)]
@@ -74,6 +75,14 @@ impl Client {
                 server_api
             }
         });
+        if !server_api.at_least(api_version) {
+            return Err(DockerError::new(
+                ErrorKind::UnsupportedApi,
+                format!(
+                    "Docker daemon supports API up to {server_api}, but {api_version} was requested"
+                ),
+            ));
+        }
         if let Some(daemon_minimum) = daemon_minimum {
             if !api_version.at_least(daemon_minimum) {
                 return Err(DockerError::new(
@@ -133,7 +142,7 @@ impl Client {
     }
 
     fn versioned_path(&self, path: &str) -> String {
-        if path == "/version" || path.starts_with("/v") {
+        if path == "/version" || path_without_api_version(path) != path {
             path.to_owned()
         } else {
             format!("/v{}{}", self.api_version, path)
