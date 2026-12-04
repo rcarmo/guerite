@@ -198,7 +198,7 @@ impl ProductionScanner {
                 &expected.store,
                 &mut state.expected,
                 now,
-                cancellation,
+                cancellation.clone(),
             )
             .await
             .map_err(|error| RuntimeError::Scan(error.to_string()))?;
@@ -214,6 +214,9 @@ impl ProductionScanner {
         let mut pushover_blocked = false;
         let mut webhook_blocked = false;
         for notice in notices {
+            if cancellation.is_cancelled() {
+                break;
+            }
             let mut progress = state
                 .expected
                 .notification_progress
@@ -246,7 +249,7 @@ impl ProductionScanner {
                 }
                 Self::persist_expected_notice_progress(expected, state, &notice.id, progress)?;
             }
-            if deliver_webhook {
+            if deliver_webhook && !cancellation.is_cancelled() {
                 match self
                     .engine
                     .deliver_expected_notice(&notification, false, true)

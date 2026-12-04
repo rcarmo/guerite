@@ -101,6 +101,10 @@ impl ProductionScanEngine {
         now: DateTime<Utc>,
         cancellation: CancellationToken,
     ) -> Result<ExpectedTickReport, ProductionError> {
+        let mut report = ExpectedTickReport::default();
+        if cancellation.is_cancelled() {
+            return Ok(report);
+        }
         let (summaries, list_error) = match self.docker.list_all().await {
             Ok(values) => (Some(values), None),
             Err(error) => (
@@ -108,9 +112,11 @@ impl ProductionScanEngine {
                 Some(format!("Docker list-all request failed: {error}")),
             ),
         };
-        let mut report = ExpectedTickReport::default();
         let targets = merge_expected_targets(config, summaries.as_deref(), journal);
         for target in &targets {
+            if cancellation.is_cancelled() {
+                break;
+            }
             let observed = match summaries.as_ref() {
                 Some(values) => self.observe_expected_target(target, values).await,
                 None => ObservedTarget::ApiError(
@@ -119,6 +125,9 @@ impl ProductionScanEngine {
                         .unwrap_or_else(|| "Docker list-all request failed".into()),
                 ),
             };
+            if cancellation.is_cancelled() {
+                break;
+            }
             let mut step = ExpectedStep {
                 config,
                 store,
@@ -2184,6 +2193,7 @@ mod tests {
                 summaries: Arc::new(Mutex::new(Ok(vec![summary()]))),
                 inspections: Arc::new(Mutex::new(VecDeque::from([Ok(inspect)]))),
             };
+            let unread = Arc::clone(&docker.inspections);
             let (engine, starts) = engine(docker, sidecar.clone());
             let config = config(true);
             let mut journal = ExpectedJournal::default();
@@ -2195,6 +2205,7 @@ mod tests {
                     ..ExpectedTargetState::default()
                 },
             );
+            let before = journal.clone();
             let token = CancellationToken::new();
             if cancellation {
                 token.cancel();
@@ -2210,6 +2221,11 @@ mod tests {
                 .await
                 .expect("safe skip");
             assert_eq!(starts.load(Ordering::Acquire), 0);
+            if cancellation {
+                assert_eq!(unread.lock().expect("inspection queue").len(), 1);
+                assert_eq!(journal, before);
+                assert!(!sidecar.path().exists());
+            }
         }
     }
 }

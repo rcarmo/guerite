@@ -41,8 +41,10 @@ layer's responsibility.
   transport destination and `Host`.
 - Missing credentials/URL are disabled no-ops and emit debug records.
 - Network and HTTP failures are returned and logged but are not raised to the caller.
-- DNS results are attempted in resolver order. One connection deadline covers the address set,
-  with a per-address cap, before the independent read/write socket timeouts are applied.
+- DNS uses the system resolver. One deadline covers the address attempts, TLS handshake, and
+  socket reads and writes, with a per-address connect cap. Partial progress does not reset it.
+- Delivery requires a complete final 2xx HTTP response head. Interim responses and truncated
+  heads do not count as success. Response heads have a 64 KiB limit.
 - Environment proxies are ignored, matching direct `http.client` behavior.
 - TLS uses an explicit rustls ring `CryptoProvider`, so Cargo feature unification cannot trigger
   rustls's ambiguous process-default-provider panic. Packagers must retain the crate's `ring`
@@ -51,16 +53,16 @@ layer's responsibility.
 - TLS uses native system roots and trusts PEM certificates from `SSL_CERT_FILE`, matching Python's
   environment-driven custom trust input. An embedder may set an explicit PEM path with
   `NotificationSettings::with_tls_ca_file`; the path is redacted in `Debug`.
-- Secrets, endpoints, CA paths, payloads, and response bodies are excluded from `Debug` and
-  transport error text. HTTP status/reason remains observable.
+- Secrets, endpoints, CA paths, payloads, response bodies, and remote reason phrases are excluded
+  from `Debug` and transport error text. The numeric final HTTP status remains observable.
 
 ## Tests and verification
 
 Tests compare form and JSON bytes against the live Python notifier with Unicode/control fixtures.
 Private loopback HTTP and TLS sinks assert request targets, ports, headers, zero-byte rejection for
 malformed endpoints, DNS-address fallback, timeout behavior, custom CA trust, Pushover's TLS
-forcing, and async-runtime safety. There is no production Pushover,
-webhook, proxy, or deployment credential use.
+forcing, and async-runtime safety. The bundled 2020–2040 CA and leaf are for loopback tests only.
+There is no production Pushover, webhook, proxy, or deployment credential use.
 
 ```sh
 CARGO_HOME=/tmp/guerite-notify-cargo CARGO_TARGET_DIR=/tmp/guerite-notify-target \

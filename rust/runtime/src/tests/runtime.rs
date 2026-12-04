@@ -242,6 +242,53 @@ async fn run_once_performs_exactly_one_scan_even_with_pending_triggers() {
 }
 
 #[tokio::test]
+async fn runtime_shutdown_closes_stalled_http_using_the_server_deadline() {
+    use std::io::{Read, Write};
+
+    struct NoopScanner;
+    #[async_trait]
+    impl Scanner for NoopScanner {
+        async fn scan(&self, _request: ScanRequest) -> Result<ScanReport, RuntimeError> {
+            Ok(ScanReport::default())
+        }
+    }
+    let mut runtime = Runtime::new(
+        Settings {
+            http_api_enabled: true,
+            http_api_host: "127.0.0.1".into(),
+            http_api_port: 0,
+            ..Settings::default()
+        },
+        NoopScanner,
+    )
+    .await
+    .expect("private HTTP runtime");
+    runtime.shutdown_timeout = Duration::from_millis(50);
+    let mut peer =
+        std::net::TcpStream::connect(runtime.http_local_addr().unwrap()).expect("loopback peer");
+    peer.write_all(b"POST /v1/update HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer")
+        .expect("partial headers");
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    tokio::time::timeout(Duration::from_secs(2), runtime.shutdown())
+        .await
+        .expect("runtime shutdown is bounded")
+        .expect("forced socket close is successful shutdown");
+    peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    let closed = match peer.read(&mut [0]) {
+        Ok(0) => true,
+        Err(error) => matches!(
+            error.kind(),
+            std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::NotConnected
+        ),
+        Ok(_) => false,
+    };
+    assert!(closed, "stalled HTTP peer remains connected");
+    assert_eq!(runtime.http_local_addr(), None);
+}
+
+#[tokio::test]
 async fn shutdown_attempts_state_flush_but_is_bounded() {
     struct NoopScanner;
     #[async_trait]

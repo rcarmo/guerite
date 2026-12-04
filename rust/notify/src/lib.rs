@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -435,12 +435,6 @@ impl TransportEndpoint {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct HttpResponse {
-    status: u16,
-    reason: String,
-}
-
 fn transport_url(configured: &str, pushover: bool) -> Result<TransportEndpoint, SafeFailure> {
     let parsed = Url::parse(configured).map_err(|_| SafeFailure::InvalidEndpoint)?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -551,7 +545,9 @@ fn invalid_request_target_byte(byte: u8) -> bool {
 }
 
 fn connect_all(endpoint: &TransportEndpoint, timeout: Duration) -> Result<TcpStream, SafeFailure> {
-    connect_addresses(endpoint.addresses()?, timeout)
+    let started = Instant::now();
+    let addresses = endpoint.addresses()?;
+    connect_addresses(addresses, timeout.saturating_sub(started.elapsed()))
 }
 
 fn connect_addresses(
@@ -561,10 +557,10 @@ fn connect_addresses(
     if timeout.is_zero() {
         return Err(SafeFailure::Timeout);
     }
-    let deadline = Instant::now() + timeout;
+    let started = Instant::now();
     let mut last_failure = SafeFailure::Connection;
     for address in addresses {
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        let remaining = timeout.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return Err(SafeFailure::Timeout);
         }
@@ -577,20 +573,54 @@ fn connect_addresses(
     Err(last_failure)
 }
 
+struct DeadlineSocket {
+    stream: TcpStream,
+    started: Instant,
+    timeout: Duration,
+}
+
+impl DeadlineSocket {
+    fn remaining(&self) -> io::Result<Duration> {
+        let remaining = self.timeout.saturating_sub(self.started.elapsed());
+        if remaining.is_zero() {
+            Err(io::Error::from(io::ErrorKind::TimedOut))
+        } else {
+            Ok(remaining)
+        }
+    }
+}
+
+impl Read for DeadlineSocket {
+    fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        self.stream.read(data)
+    }
+}
+
+impl Write for DeadlineSocket {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn send(
     endpoint: &TransportEndpoint,
     body: &str,
     content_type: &'static str,
     timeout: Duration,
     ca_file: Option<&Path>,
-) -> Result<HttpResponse, SafeFailure> {
-    let socket = connect_all(endpoint, timeout)?;
-    socket
-        .set_read_timeout(Some(timeout))
-        .map_err(|error| map_io_error(&error))?;
-    socket
-        .set_write_timeout(Some(timeout))
-        .map_err(|error| map_io_error(&error))?;
+) -> Result<u16, SafeFailure> {
+    let started = Instant::now();
+    let mut socket = DeadlineSocket {
+        stream: connect_all(endpoint, timeout)?,
+        started,
+        timeout,
+    };
     let request = format!(
         "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         endpoint.target,
@@ -612,20 +642,21 @@ fn send(
             .map_err(|_| SafeFailure::InvalidEndpoint)?;
         let connection = ClientConnection::new(Arc::new(config), server_name)
             .map_err(|_| SafeFailure::Request)?;
-        let mut stream = StreamOwned::new(connection, socket);
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|error| map_io_error(&error))?;
-        stream.flush().map_err(|error| map_io_error(&error))?;
-        read_response(&mut stream)
+        exchange(
+            &mut StreamOwned::new(connection, socket),
+            request.as_bytes(),
+        )
     } else {
-        let mut stream = socket;
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|error| map_io_error(&error))?;
-        stream.flush().map_err(|error| map_io_error(&error))?;
-        read_response(&mut stream)
+        exchange(&mut socket, request.as_bytes())
     }
+}
+
+fn exchange(stream: &mut (impl Read + Write), request: &[u8]) -> Result<u16, SafeFailure> {
+    stream
+        .write_all(request)
+        .map_err(|error| map_io_error(&error))?;
+    stream.flush().map_err(|error| map_io_error(&error))?;
+    read_response(stream)
 }
 
 fn load_roots(configured_file: Option<&Path>) -> Result<RootCertStore, SafeFailure> {
@@ -648,48 +679,66 @@ fn load_roots(configured_file: Option<&Path>) -> Result<RootCertStore, SafeFailu
     Ok(roots)
 }
 
-fn read_response(reader: &mut impl Read) -> Result<HttpResponse, SafeFailure> {
-    let mut reader = BufReader::new(reader);
-    let mut status_line = Vec::new();
-    reader
-        .read_until(b'\n', &mut status_line)
-        .map_err(|error| map_io_error(&error))?;
-    while status_line
-        .last()
-        .is_some_and(|byte| matches!(byte, b'\r' | b'\n'))
-    {
-        status_line.pop();
+const MAX_RESPONSE_HEAD_BYTES: u64 = 64 * 1024;
+const MAX_INTERIM_RESPONSES: usize = 8;
+
+fn read_response(reader: &mut impl Read) -> Result<u16, SafeFailure> {
+    let mut reader = BufReader::new(reader).take(MAX_RESPONSE_HEAD_BYTES);
+    let mut line = Vec::new();
+    for _ in 0..=MAX_INTERIM_RESPONSES {
+        let mut fields = response_line(&mut reader, &mut line)?.splitn(3, |byte| *byte == b' ');
+        if !matches!(fields.next(), Some(b"HTTP/1.0" | b"HTTP/1.1")) {
+            return Err(SafeFailure::Request);
+        }
+        let code = fields
+            .next()
+            .filter(|code| code.len() == 3 && code.iter().all(u8::is_ascii_digit))
+            .ok_or(SafeFailure::Request)?;
+        let status = std::str::from_utf8(code)
+            .ok()
+            .and_then(|code| code.parse::<u16>().ok())
+            .ok_or(SafeFailure::Request)?;
+        if status == 101 || !(100..=599).contains(&status) {
+            return Err(SafeFailure::Request);
+        }
+        // A status line alone is not an acknowledgement: require the blank
+        // line ending a complete response head, including interim responses.
+        loop {
+            let header = response_line(&mut reader, &mut line)?;
+            if header.is_empty() {
+                break;
+            }
+            if !header.contains(&b':') {
+                return Err(SafeFailure::Request);
+            }
+        }
+        if status >= 200 {
+            return Ok(status);
+        }
     }
-    let status_line: String = status_line.into_iter().map(char::from).collect();
-    let mut fields = status_line.splitn(3, ' ');
-    let version = fields.next().ok_or(SafeFailure::Request)?;
-    let status = fields
-        .next()
-        .ok_or(SafeFailure::Request)?
-        .parse::<u16>()
-        .map_err(|_| SafeFailure::Request)?;
-    let reason = fields.next().unwrap_or("").to_owned();
-    if !version.starts_with("HTTP/") || !(100..=599).contains(&status) {
-        return Err(SafeFailure::Request);
-    }
-    Ok(HttpResponse { status, reason })
+    Err(SafeFailure::Request)
 }
 
-fn response_outcome(response: HttpResponse, sink: &str) -> DeliveryOutcome {
-    if response.status < 300 {
-        DeliveryOutcome::Sent {
-            status: response.status,
-        }
+fn response_line<'a>(
+    reader: &mut impl BufRead,
+    buffer: &'a mut Vec<u8>,
+) -> Result<&'a [u8], SafeFailure> {
+    buffer.clear();
+    reader
+        .read_until(b'\n', buffer)
+        .map_err(|error| map_io_error(&error))?;
+    buffer.strip_suffix(b"\r\n").ok_or(SafeFailure::Request)
+}
+
+fn response_outcome(status: u16, sink: &str) -> DeliveryOutcome {
+    if (200..300).contains(&status) {
+        DeliveryOutcome::Sent { status }
     } else {
-        let reason = if response.reason.is_empty() {
-            "HTTP request failed".to_owned()
-        } else {
-            response.reason
-        };
-        warn!("{sink} returned {}: {reason}", response.status);
+        // A remote reason phrase may echo the request URL or credentials.
+        warn!("{sink} returned HTTP {status}");
         DeliveryOutcome::HttpError {
-            status: response.status,
-            reason,
+            status,
+            reason: "HTTP request failed".to_owned(),
         }
     }
 }

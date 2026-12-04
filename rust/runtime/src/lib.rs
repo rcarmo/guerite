@@ -947,14 +947,11 @@ where
             }
         }
         if let Some(server) = self.http_server.take()
-            && let Err(error) = tokio::time::timeout(self.shutdown_timeout, server.shutdown())
-                .await
-                .map_err(|_| RuntimeError::ShutdownTimeout {
-                    seconds: self.shutdown_timeout.as_secs(),
-                })
-                .and_then(|result| result.map_err(RuntimeError::from))
+            && let Err(error) = server.shutdown_with_timeout(self.shutdown_timeout).await
         {
-            first_error.get_or_insert(error);
+            // The server owns the deadline so it can close stalled sockets and
+            // join its task before Runtime reports completion.
+            first_error.get_or_insert_with(|| RuntimeError::from(error));
         }
         first_error.map_or(Ok(()), Err)
     }

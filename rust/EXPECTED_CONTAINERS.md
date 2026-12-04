@@ -105,8 +105,10 @@ blocks startup when its evidence cannot be read safely.
 Alert/recovery/failure notices are durably queued before the notifier is called. If enqueue succeeds,
 a crash before sink acceptance leaves the FIFO notice available for retry. A configured sink
 HTTP/protocol failure leaves that notice queued and is logged without stopping the expected monitor.
-Accepted or disabled sinks are acknowledged durably and independently. A failed sink is retried
-without redelivering an already acknowledged peer, then the item is removed after the final sink
+A sink must send a complete final 2xx response head to acknowledge delivery. An interim response
+or a truncated head does not acknowledge the notice. Shutdown stops new sends and leaves unsent
+notices queued. Accepted or disabled sinks are acknowledged durably and independently. A failed
+sink is retried without redelivering an already acknowledged peer. The item is removed after the final sink
 acknowledgement. A crash after remote acceptance and before its atomic acknowledgement save can
 still duplicate that sink.
 The implementation cannot promise exactly-once remote notification, but ordinary process restarts

@@ -357,6 +357,96 @@ fn webhook_http_error_is_reported_without_following_redirects() {
     );
 }
 
+fn scripted_webhook(chunks: Vec<(Duration, Vec<u8>)>, timeout: Duration) -> DeliveryOutcome {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("private sink");
+    let endpoint = format!("http://{}/private", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept notifier");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let _ = capture_request(&mut stream);
+        for (delay, chunk) in chunks {
+            thread::sleep(delay);
+            if stream.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+    });
+    let outcome = Notifier::new(
+        NotificationSettings::default()
+            .with_webhook_url(Some(endpoint))
+            .with_timeout(timeout),
+    )
+    .deliver_webhook("fixture", "private synthetic payload");
+    server.join().unwrap();
+    outcome
+}
+
+#[test]
+fn only_a_complete_final_2xx_acknowledges_delivery() {
+    let transcript = |text: &str| {
+        scripted_webhook(
+            vec![(Duration::ZERO, text.as_bytes().to_vec())],
+            Duration::from_secs(2),
+        )
+    };
+    assert_eq!(
+        transcript("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n"),
+        DeliveryOutcome::Sent { status: 204 }
+    );
+    let refused = transcript(
+        "HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 503 synthetic-secret\r\nContent-Length: 0\r\n\r\n",
+    );
+    assert!(matches!(
+        refused,
+        DeliveryOutcome::HttpError { status: 503, .. }
+    ));
+    assert!(!format!("{refused:?}").contains("synthetic-secret"));
+    for message in [
+        "HTTP/1.1 200 OK",
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n",
+        "HTTP/1.1 100 Continue\r\n\r\n",
+        "HTTP/1.1 101 Switching Protocols\r\n\r\n",
+    ] {
+        assert_eq!(
+            transcript(message),
+            DeliveryOutcome::Failed(SafeFailure::Request)
+        );
+    }
+}
+
+#[test]
+fn oversized_response_head_cannot_acknowledge_delivery() {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nX-Oversized: {}\r\n\r\n",
+        "x".repeat(64 * 1024)
+    );
+    assert_eq!(
+        scripted_webhook(
+            vec![(Duration::ZERO, head.into_bytes())],
+            Duration::from_secs(2)
+        ),
+        DeliveryOutcome::Failed(SafeFailure::Request)
+    );
+}
+
+#[test]
+fn periodic_response_bytes_do_not_extend_the_socket_deadline() {
+    let mut chunks = vec![(Duration::ZERO, b"HTTP/1.1 200 OK\r\n".to_vec())];
+    chunks.extend((0..6).map(|_| {
+        (
+            Duration::from_millis(70),
+            b"X-Progress: fixture\r\n".to_vec(),
+        )
+    }));
+    chunks.push((Duration::ZERO, b"\r\n".to_vec()));
+    assert_eq!(
+        scripted_webhook(chunks, Duration::from_millis(240)),
+        DeliveryOutcome::Failed(SafeFailure::Timeout)
+    );
+}
+
 #[test]
 fn timeout_is_bounded_and_contains_no_endpoint_or_body() {
     let (endpoint, received, server) = loopback_server(200, Duration::from_millis(250));
