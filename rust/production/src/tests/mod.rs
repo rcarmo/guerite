@@ -326,6 +326,72 @@ async fn rejects_non_object_or_mismatched_inspect_id_before_serializing_scan_con
     assert!(error.message.contains("differs from listed ID"));
 }
 
+#[test]
+fn decodes_docker_endpoint_inspection_with_null_collections_and_static_ipam() {
+    let inspection = map_container_inspection(&serde_json::json!({
+        "Id": "container",
+        "Name": "/app",
+        "NetworkSettings": {"Networks": {
+            "none": {
+                "IPAMConfig": null, "Links": null, "Aliases": null, "DriverOpts": null,
+                "GwPriority": 0, "IPAddress": "", "GlobalIPv6Address": "", "MacAddress": ""
+            },
+            "shared": {
+                "IPAMConfig": {
+                    "IPv4Address": "192.0.2.11", "IPv6Address": "2001:db8::11",
+                    "LinkLocalIPs": ["169.254.1.1"]
+                },
+                "Aliases": ["app"], "Links": ["db:database"],
+                "DriverOpts": {"option": "value"}, "GwPriority": 2
+            },
+            "dynamic": {"IPAddress": "192.0.2.12", "GlobalIPv6Address": "2001:db8::12"}
+        }}
+    }))
+    .expect("Docker network inspection");
+    let [dynamic, none, shared] = inspection.lifecycle.networks.as_slice() else {
+        panic!("expected three networks");
+    };
+    assert_eq!(dynamic.network, "dynamic");
+    assert_eq!(dynamic.ipv4_address, None);
+    assert_eq!(dynamic.ipv6_address, None);
+    assert_eq!(none.network, "none");
+    assert_eq!(none.link_local_ips, [] as [String; 0]);
+    assert!(none.driver_opts.is_empty());
+    assert_eq!(none.links, None);
+    assert_eq!(none.priority, Some(0));
+    assert_eq!(shared.network, "shared");
+    assert_eq!(shared.ipv4_address.as_deref(), Some("192.0.2.11"));
+    assert_eq!(shared.ipv6_address.as_deref(), Some("2001:db8::11"));
+    assert_eq!(shared.link_local_ips, ["169.254.1.1"]);
+    assert_eq!(
+        shared.aliases.as_deref(),
+        Some(["app".to_owned()].as_slice())
+    );
+    assert_eq!(shared.links.as_ref().unwrap()["db"], "database");
+    assert_eq!(shared.driver_opts["option"], "value");
+    assert_eq!(shared.priority, Some(2));
+}
+
+#[test]
+fn rejects_malformed_network_inspection_instead_of_dropping_options() {
+    for invalid in [
+        serde_json::json!({"DriverOpts": ["invalid"]}),
+        serde_json::json!({"Links": [42]}),
+        serde_json::json!({"IPAMConfig": {"LinkLocalIPs": "invalid"}}),
+    ] {
+        let error = map_container_inspection(&serde_json::json!({
+            "Id": "container", "Name": "/app",
+            "NetworkSettings": {"Networks": {"net": invalid}}
+        }))
+        .expect_err("invalid endpoint must not be re-used");
+        assert!(
+            error
+                .message
+                .contains("invalid Docker network attachment net")
+        );
+    }
+}
+
 #[tokio::test]
 async fn maps_real_docker_shapes_and_preserves_raw_ids() {
     let directory = tempfile::tempdir().expect("tempdir");

@@ -21,6 +21,7 @@ use guerite_scan::{
     PruneRequest, ScanContainer, ScanEngine,
 };
 use guerite_state::{LoadReport, MonitorState, StatePaths, StateStore};
+use serde::Deserialize;
 use serde_json::Value;
 use std::sync::Mutex;
 use tokio::sync::RwLock;
@@ -895,6 +896,76 @@ impl ScanEngine for ProductionScanEngine {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerEndpointInspection {
+    aliases: Option<Vec<String>>,
+    links: Option<DockerEndpointLinks>,
+    #[serde(rename = "IPAMConfig")]
+    ipam: Option<DockerEndpointIpam>,
+    driver_opts: Option<BTreeMap<String, String>>,
+    mac_address: Option<String>,
+    #[serde(rename = "GwPriority", alias = "GatewayPriority", alias = "Priority")]
+    priority: Option<i64>,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerEndpointIpam {
+    #[serde(rename = "IPv4Address")]
+    ipv4_address: Option<String>,
+    #[serde(rename = "IPv6Address")]
+    ipv6_address: Option<String>,
+    #[serde(rename = "LinkLocalIPs")]
+    link_local_ips: Option<Vec<String>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum DockerEndpointLinks {
+    List(Vec<String>),
+    Map(BTreeMap<String, String>),
+}
+
+fn map_network_attachment(
+    network: &str,
+    value: &Value,
+) -> Result<guerite_lifecycle::NetworkAttachment, EngineError> {
+    if !value.is_object() {
+        return Err(EngineError::fatal(format!(
+            "invalid Docker network attachment {network}: expected object"
+        )));
+    }
+    let endpoint = DockerEndpointInspection::deserialize(value).map_err(|error| {
+        EngineError::fatal(format!(
+            "invalid Docker network attachment {network}: {error}"
+        ))
+    })?;
+    let ipam = endpoint.ipam.unwrap_or_default();
+    let links = endpoint.links.map(|links| match links {
+        DockerEndpointLinks::Map(links) => links,
+        DockerEndpointLinks::List(links) => links
+            .into_iter()
+            .map(|link| {
+                let (name, alias) = link.split_once(':').unwrap_or((&link, &link));
+                (name.to_owned(), alias.to_owned())
+            })
+            .collect(),
+    });
+    Ok(guerite_lifecycle::NetworkAttachment {
+        network: network.to_owned(),
+        aliases: endpoint.aliases,
+        links,
+        // Live endpoint addresses are not evidence of a requested static address.
+        ipv4_address: ipam.ipv4_address,
+        ipv6_address: ipam.ipv6_address,
+        link_local_ips: ipam.link_local_ips.unwrap_or_default(),
+        driver_opts: endpoint.driver_opts.unwrap_or_default(),
+        mac_address: endpoint.mac_address.filter(|value| !value.is_empty()),
+        priority: endpoint.priority,
+    })
+}
+
 #[derive(Clone, Debug)]
 struct MappedInspection {
     lifecycle: ContainerInspection,
@@ -975,24 +1046,7 @@ fn map_container_inspection(raw: &Value) -> Result<MappedInspection, EngineError
         .and_then(Value::as_object)
         .into_iter()
         .flatten()
-        .map(|(network, value)| {
-            let attachment = serde_json::json!({
-                "network": network,
-                "aliases": value.get("Aliases").cloned(),
-                "links": value.get("Links").cloned(),
-                "ipv4_address": value.get("IPAddress").cloned(),
-                "ipv6_address": value.get("GlobalIPv6Address").cloned(),
-                "link_local_ips": value.get("LinkLocalIPs").cloned(),
-                "driver_opts": value.get("DriverOpts").cloned(),
-                "mac_address": value.get("MacAddress").cloned(),
-                "priority": value.get("Priority").cloned(),
-            });
-            serde_json::from_value(attachment).map_err(|error| {
-                EngineError::fatal(format!(
-                    "invalid Docker network attachment {network}: {error}"
-                ))
-            })
-        })
+        .map(|(network, value)| map_network_attachment(network, value))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(MappedInspection {
