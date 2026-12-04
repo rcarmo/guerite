@@ -11,11 +11,19 @@ use crate::CreateConfigError;
 /// volume. We recover the inspected volume name and mount options, or reject
 /// ambiguous/unsupported input before the lifecycle rename step can run.
 pub fn preserve_volumes(attrs: &Map<String, Value>) -> Result<Option<Value>, CreateConfigError> {
-    let inspect_mounts = attrs
-        .get("Mounts")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let inspect_mounts = match attrs.get("Mounts") {
+        None | Some(Value::Null) => &[][..],
+        Some(Value::Array(mounts)) => mounts,
+        Some(value) => {
+            return Err(CreateConfigError::UnsafeVolume {
+                destination: "<Mounts>".into(),
+                reason: format!(
+                    "inspect Mounts is {}, expected array or null",
+                    json_kind(value)
+                ),
+            });
+        }
+    };
     let declared_destinations = declared_volume_destinations(attrs);
     if inspect_mounts.is_empty() && declared_destinations.is_empty() {
         return Ok(attrs.get("HostConfig").cloned());
@@ -34,7 +42,7 @@ pub fn preserve_volumes(attrs: &Map<String, Value>) -> Result<Option<Value>, Cre
             });
         }
     };
-    let by_destination = index_volume_mounts(&inspect_mounts)?;
+    let by_destination = index_volume_mounts(inspect_mounts)?;
     let binds = parse_bind_entries(&host)?;
     validate_volume_binds(&binds, &by_destination)?;
 
@@ -160,8 +168,12 @@ fn validate_existing_mounts(
                     ),
                 });
             }
-            if volume_read_only(destination, inspect, &volume_mode_options(inspect))?
-                .is_some_and(|read_only| read_only != host_read_only)
+            if volume_read_only(
+                destination,
+                inspect,
+                &volume_mode_options(destination, inspect)?,
+            )?
+            .is_some_and(|read_only| read_only != host_read_only)
             {
                 return Err(CreateConfigError::UnsafeVolume {
                     destination: destination.to_owned(),
@@ -296,8 +308,12 @@ fn validate_volume_binds(
                 ),
             });
         }
-        if volume_read_only(&bind.target, inspect, &volume_mode_options(inspect))?
-            .is_some_and(|read_only| read_only != bind.mode.contains("ro"))
+        if volume_read_only(
+            &bind.target,
+            inspect,
+            &volume_mode_options(&bind.target, inspect)?,
+        )?
+        .is_some_and(|read_only| read_only != bind.mode.contains("ro"))
         {
             return Err(CreateConfigError::UnsafeVolume {
                 destination: bind.target.clone(),
@@ -314,10 +330,21 @@ fn index_volume_mounts(
 ) -> Result<BTreeMap<String, &Map<String, Value>>, CreateConfigError> {
     let mut result = BTreeMap::new();
     for mount in mounts {
-        let Some(mount) = mount.as_object() else {
-            continue;
-        };
-        if mount.get("Type").and_then(Value::as_str) != Some("volume") {
+        let mount = mount
+            .as_object()
+            .ok_or_else(|| CreateConfigError::UnsafeVolume {
+                destination: "<Mounts>".into(),
+                reason: "inspect Mount must be an object".to_owned(),
+            })?;
+        let kind = mount
+            .get("Type")
+            .and_then(Value::as_str)
+            .filter(|kind| !kind.is_empty())
+            .ok_or_else(|| CreateConfigError::UnsafeVolume {
+                destination: "<Mounts>".into(),
+                reason: "inspect Mount has no valid Type".to_owned(),
+            })?;
+        if kind != "volume" {
             continue;
         }
         let destination = mount
@@ -355,7 +382,7 @@ fn reconstruct_volume_mount(
         ("Target".into(), json!(destination)),
     ]);
 
-    let mode_options = volume_mode_options(inspect);
+    let mode_options = volume_mode_options(destination, inspect)?;
     if mode_options.contains("z") || mode_options.contains("Z") {
         return Err(CreateConfigError::UnsafeVolume {
             destination: destination.to_owned(),
@@ -378,19 +405,15 @@ fn reconstruct_volume_mount(
     if volume_read_only(destination, inspect, &mode_options)?.unwrap_or(false) {
         mount.insert("ReadOnly".into(), json!(true));
     }
-    if let Some(consistency) = inspect.get("Consistency") {
-        if !consistency.is_null() {
-            mount.insert("Consistency".into(), consistency.clone());
-        }
+    if let Some(consistency) = inspect_string(destination, inspect, "Consistency")? {
+        mount.insert("Consistency".into(), json!(consistency));
     }
 
     let volume_options = volume_options(destination, inspect, &mode_options)?;
     if !volume_options.is_empty() {
         mount.insert("VolumeOptions".into(), Value::Object(volume_options));
     }
-    if inspect
-        .get("Propagation")
-        .and_then(Value::as_str)
+    if inspect_string(destination, inspect, "Propagation")?
         .is_some_and(|value| !value.is_empty() && value != "rprivate")
     {
         return Err(CreateConfigError::UnsafeVolume {
@@ -401,14 +424,33 @@ fn reconstruct_volume_mount(
     Ok(Value::Object(mount))
 }
 
-fn volume_mode_options(inspect: &Map<String, Value>) -> BTreeSet<&str> {
-    inspect
-        .get("Mode")
-        .and_then(Value::as_str)
+fn volume_mode_options<'a>(
+    destination: &str,
+    inspect: &'a Map<String, Value>,
+) -> Result<BTreeSet<&'a str>, CreateConfigError> {
+    Ok(inspect_string(destination, inspect, "Mode")?
         .unwrap_or("")
         .split(',')
         .filter(|value| !value.is_empty())
-        .collect()
+        .collect())
+}
+
+fn inspect_string<'a>(
+    destination: &str,
+    inspect: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, CreateConfigError> {
+    match inspect.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value)),
+        Some(value) => Err(CreateConfigError::UnsafeVolume {
+            destination: destination.to_owned(),
+            reason: format!(
+                "inspect {key} is {}, expected string or null",
+                json_kind(value)
+            ),
+        }),
+    }
 }
 
 fn volume_read_only(
@@ -507,5 +549,52 @@ fn json_kind(value: &Value) -> &'static str {
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_malformed_mount_evidence_instead_of_dropping_an_effective_mount() {
+        for mounts in [json!({}), json!([null]), json!([{}])] {
+            let attrs = json!({"Mounts": mounts, "HostConfig": {}});
+            let error = preserve_volumes(attrs.as_object().unwrap()).unwrap_err();
+            assert!(
+                matches!(error, CreateConfigError::UnsafeVolume { destination, .. } if destination == "<Mounts>")
+            );
+        }
+        let attrs = json!({"Mounts": null, "HostConfig": {"NetworkMode":"none"}});
+        assert_eq!(
+            preserve_volumes(attrs.as_object().unwrap()).unwrap(),
+            Some(attrs["HostConfig"].clone())
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_mode_even_for_an_explicit_existing_bind() {
+        let attrs = json!({
+            "Mounts":[{"Type":"volume","Destination":"/data","Name":"fixture-data","Mode":{},"RW":true}],
+            "HostConfig":{"Binds":["fixture-data:/data"]}
+        });
+        let error = preserve_volumes(attrs.as_object().unwrap()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "unsafe volume preservation for destination /data: inspect Mode is object, expected string or null"
+        );
+    }
+
+    #[test]
+    fn refuses_untyped_options_when_reconstructing_a_volume() {
+        for key in ["Propagation", "Consistency"] {
+            let mut attrs =
+                json!({"Mounts":[{"Type":"volume","Destination":"/data","Name":"fixture-data"}]});
+            attrs["Mounts"][0][key] = json!(["rprivate"]);
+            let error = preserve_volumes(attrs.as_object().unwrap()).unwrap_err();
+            assert!(
+                matches!(error, CreateConfigError::UnsafeVolume { destination, reason } if destination == "/data" && reason.contains(key))
+            );
+        }
     }
 }

@@ -156,6 +156,8 @@ done
     cd "$ROOT/rust/scenarios"
     PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -m unittest -v test_harness \
         2>&1 | tee "$CURRENT_RECEIPTS/scenario-harness.log"
+    PYTHONPATH="$ROOT" PYTHONDONTWRITEBYTECODE=1 "$PYTHON" -m unittest -v test_release_tools \
+        2>&1 | tee "$CURRENT_RECEIPTS/release-tools.log"
 )
 PYTHONPATH="$ROOT" "$PYTHON" -m pytest -q "$ROOT/tests" \
     2>&1 | tee "$CURRENT_RECEIPTS/python-tests.log"

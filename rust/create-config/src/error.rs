@@ -1,39 +1,18 @@
-use std::fmt;
-
 use thiserror::Error;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
 pub enum EndpointBuildError {
+    #[error("Docker API {required} or newer is required")]
     ApiTooOld { required: &'static str },
+    #[error("endpoint Links must contain only strings")]
     LinksMustBeStringEntries,
+    #[error("network IPAMConfig must be a JSON object or falsey")]
     IpamConfigMustBeObject,
+    #[error("network DriverOpts must be a dictionary when truthy")]
     DriverOptionsMustBeObject,
+    #[error("network GwPriority must be an integer or null")]
     PriorityMustBeInteger,
 }
-
-impl fmt::Display for EndpointBuildError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ApiTooOld { required } => {
-                write!(formatter, "Docker API {required} or newer is required")
-            }
-            Self::LinksMustBeStringEntries => {
-                formatter.write_str("endpoint Links must contain only strings")
-            }
-            Self::IpamConfigMustBeObject => {
-                formatter.write_str("network IPAMConfig must be a JSON object or falsey")
-            }
-            Self::DriverOptionsMustBeObject => {
-                formatter.write_str("network DriverOpts must be a dictionary when truthy")
-            }
-            Self::PriorityMustBeInteger => {
-                formatter.write_str("network GwPriority must be an integer or null")
-            }
-        }
-    }
-}
-
-impl std::error::Error for EndpointBuildError {}
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum CreateConfigError {
@@ -78,4 +57,27 @@ pub enum CreateConfigError {
 pub enum LifecycleAdapterError {
     #[error("lifecycle HostConfig must be an object or null, not {actual}")]
     HostConfigMustBeObject { actual: &'static str },
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn endpoint_error_preserves_context_and_cause_for_operators() {
+        let error = CreateConfigError::Endpoint {
+            network: "fixture-net".into(),
+            source: EndpointBuildError::ApiTooOld { required: "1.25" },
+        };
+        assert_eq!(
+            error.to_string(),
+            "network fixture-net: Docker API 1.25 or newer is required"
+        );
+        assert_eq!(
+            error.source().unwrap().downcast_ref::<EndpointBuildError>(),
+            Some(&EndpointBuildError::ApiTooOld { required: "1.25" })
+        );
+    }
 }

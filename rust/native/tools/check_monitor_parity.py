@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from check_parity import REPOSITORY, build_example
+if __package__:
+    from .check_parity import REPOSITORY, build_example
+else:
+    from check_parity import REPOSITORY, build_example
 
 VENV_PYTHON = REPOSITORY / ".venv" / "bin" / "python"
 REEXEC_GUARD = "GUERITE_NATIVE_PARITY_REEXEC"
@@ -412,7 +415,9 @@ CASES = [
 ]
 
 
-def equivalent_topology(expected: list[str], actual: list[str], request: dict) -> bool:
+def equivalent_topology(expected: list[str], actual: object, request: dict) -> bool:
+    if not isinstance(actual, list) or not all(isinstance(name, str) for name in actual):
+        return False
     if sorted(expected) != sorted(actual):
         return False
     dependencies = {key: set(value) for key, value in request["dependencies"].items()}
@@ -458,7 +463,8 @@ def main() -> int:
 
     for request, rust_result in zip(CASES, actual, strict=True):
         python = python_result(request)
-        same = python == rust_result
+        # Python considers bool a subtype of int; Rust JSON must keep the distinction.
+        same = json.dumps(python, sort_keys=True) == json.dumps(rust_result, sort_keys=True)
         if request["op"] == "event" and pilot_is_monitored_event is not None:
             pilot = pilot_is_monitored_event(request["event"], Settings())
             if pilot != python:

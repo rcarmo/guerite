@@ -34,7 +34,7 @@ Identifiers are RFC 3986 path-segment encoded, including slashes and spaces. Que
 
 ## Create materialization boundary
 
-`CreateMaterializer` is the integration seam. `NeutralCreateMaterializer` conservatively copies neutral Config and HostConfig JSON, overrides `Image`, and emits initial `NetworkingConfig`. It rejects the reviewed Python `Config.Shell` incompatibility instead of silently dropping it.
+`CreateMaterializer` is the integration seam. `NeutralCreateMaterializer` conservatively copies neutral Config and HostConfig JSON, overrides `Image`, and emits initial `NetworkingConfig`. It rejects the reviewed Python `Config.Shell` incompatibility and volume replacements it cannot prove safe. Production uses the create-config bridge to preserve inspected volume identity.
 Inspect `Mount` values preserve Docker `RW` and `Mode`, which lets lifecycle mount policy stop before
 starting a replacement when a failed old-container stop leaves a writable shared bind/volume active.
 Undecodable mount entries or a non-array `Mounts` field now fail inspection as a protocol error;

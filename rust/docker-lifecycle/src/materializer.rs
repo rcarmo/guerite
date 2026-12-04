@@ -23,8 +23,8 @@ pub trait CreateMaterializer: Send + Sync + Debug {
 /// Conservative fallback for simple neutral lifecycle payloads.
 ///
 /// It preserves raw config and `HostConfig` JSON but does not attempt docker-py
-/// defaults or proxy injection. Use a reviewed `guerite-create-config` bridge
-/// for production parity.
+/// defaults, proxy injection, or volume identity preservation. Use the reviewed
+/// `guerite-create-config` bridge for payloads that require those policies.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NeutralCreateMaterializer;
 
@@ -39,7 +39,7 @@ impl CreateMaterializer for NeutralCreateMaterializer {
             ));
         }
         let mut body = request.config.clone();
-        reject_undescribed_anonymous_volumes(request)?;
+        reject_volume_replacement(request)?;
         body.insert("Image".into(), Value::String(request.image.clone()));
         body.insert(
             "HostConfig".into(),
@@ -57,37 +57,30 @@ impl CreateMaterializer for NeutralCreateMaterializer {
     }
 }
 
-fn reject_undescribed_anonymous_volumes(
-    request: &CreateContainerRequest,
-) -> Result<(), AdapterError> {
-    let Some(volumes) = request.config.get("Volumes").and_then(Value::as_object) else {
-        return Ok(());
-    };
-    if volumes.is_empty() {
-        return Ok(());
-    }
-    let binds = request
+fn reject_volume_replacement(request: &CreateContainerRequest) -> Result<(), AdapterError> {
+    let declares_volume = request.config.get("Volumes").is_some_and(|volumes| {
+        !volumes.is_null()
+            && volumes
+                .as_object()
+                .is_none_or(|entries| !entries.is_empty())
+    });
+    let has_inspected_volume = request
+        .inspected_mounts
+        .iter()
+        .any(|mount| mount.mount_type == "volume");
+    let has_volume_mount = request
         .host_config
-        .get("Binds")
+        .get("Mounts")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(Value::as_str)
-        .filter_map(|bind| bind.split(':').nth(1).map(str::to_owned))
-        .collect::<std::collections::BTreeSet<_>>();
-    let unspecified = volumes
-        .keys()
-        .filter(|path| !binds.contains(*path))
-        .cloned()
-        .collect::<Vec<_>>();
-    if unspecified.is_empty() {
-        Ok(())
-    } else {
-        Err(AdapterError::adapter_incompatible(format!(
-            "neutral create materializer will not allocate undescribed anonymous volumes: {}",
-            unspecified.join(", ")
-        )))
+        .any(|mount| mount.get("Type").and_then(Value::as_str) == Some("volume"));
+    if declares_volume || has_inspected_volume || has_volume_mount {
+        return Err(AdapterError::adapter_incompatible(
+            "volume replacement requires a materializer that preserves inspected volume identity",
+        ));
     }
+    Ok(())
 }
 
 pub fn network_endpoint(network: &NetworkAttachment) -> Value {
@@ -143,4 +136,67 @@ fn network_endpoints(networks: &[NetworkAttachment]) -> Map<String, Value> {
         .iter()
         .map(|network| (network.network.clone(), network_endpoint(network)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use guerite_lifecycle::Mount;
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn neutral_materializer_will_not_lose_an_effective_undeclared_volume() {
+        let request = CreateContainerRequest {
+            image: "example/app:new".into(),
+            name: "app".into(),
+            inspected_mounts: vec![Mount {
+                mount_type: "volume".into(),
+                destination: Some("/data".into()),
+                name: Some("fixture-data".into()),
+                ..Mount::default()
+            }],
+            ..CreateContainerRequest::default()
+        };
+        let error = NeutralCreateMaterializer.materialize(&request).unwrap_err();
+        assert!(error.to_string().contains("inspected volume identity"));
+    }
+
+    #[test]
+    fn neutral_materializer_keeps_simple_config_and_renders_endpoint_options() {
+        let attachment = NetworkAttachment {
+            network: "test-net".into(),
+            aliases: Some(vec!["app".into()]),
+            links: Some(BTreeMap::from([
+                (" database ".into(), " db ".into()),
+                ("disabled".into(), " ".into()),
+            ])),
+            ipv4_address: Some("192.0.2.2".into()),
+            ipv6_address: Some("2001:db8::2".into()),
+            link_local_ips: vec!["169.254.1.2".into()],
+            driver_opts: BTreeMap::from([("example".into(), "option".into())]),
+            mac_address: Some("02:42:00:00:00:01".into()),
+            ..NetworkAttachment::default()
+        };
+        let want = json!({"Aliases":["app"],"Links":["database:db"],
+            "IPAMConfig":{"IPv4Address":"192.0.2.2","IPv6Address":"2001:db8::2","LinkLocalIPs":["169.254.1.2"]},
+            "DriverOpts":{"example":"option"},"MacAddress":"02:42:00:00:00:01"});
+        assert_eq!(network_endpoint(&attachment), want);
+        let request = CreateContainerRequest {
+            image: "example/app:new".into(),
+            config: Map::from_iter([
+                ("Image".into(), json!("example/app:old")),
+                ("Cmd".into(), json!(["app"])),
+            ]),
+            host_config: Map::from_iter([("NetworkMode".into(), json!("test-net"))]),
+            networks: vec![attachment],
+            ..CreateContainerRequest::default()
+        };
+        let materializer: &dyn CreateMaterializer = &NeutralCreateMaterializer;
+        let output = materializer.materialize(&request).unwrap().body;
+        assert_eq!(
+            output,
+            json!({"Image":"example/app:new","Cmd":["app"],"HostConfig":{"NetworkMode":"test-net"},"NetworkingConfig":{"EndpointsConfig":{"test-net":want}}})
+        );
+    }
 }

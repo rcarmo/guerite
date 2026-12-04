@@ -80,17 +80,6 @@ pub fn parse_recovery_info(name: &str) -> Option<RecoveryInfo> {
     })
 }
 
-/// Generate the extended name. The timestamp is explicit to avoid hidden clock use.
-pub fn recovery_name(
-    base_name: &str,
-    recovery_type: &str,
-    suffix: &str,
-    timestamp: i64,
-    fail_count: u64,
-) -> String {
-    format!("{base_name}-guerite-{recovery_type}-{suffix}-{timestamp}-{fail_count}")
-}
-
 /// Strip nested generated recovery suffixes, matching Python's repeated parse.
 pub fn strip_guerite_suffix(name: &str) -> String {
     let mut current = name.to_owned();
@@ -316,6 +305,7 @@ mod tests {
             .restart_backoff
             .insert("live-app".into(), now() + Duration::seconds(30));
 
+        assert!(state.stalled_upgrades(now(), 31).is_empty());
         assert_eq!(state.stalled_upgrades(now(), 30).len(), 1);
         state.upgrade_notified.insert("id".into());
         state.backoff_notified.insert("id-backoff".into());

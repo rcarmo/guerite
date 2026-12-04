@@ -280,28 +280,27 @@ def cargo_binary() -> Path:
     return executables[0]
 
 
-def main() -> int:
+def same_json(actual: object, expected: object) -> bool:
+    return json.dumps(actual, sort_keys=True) == json.dumps(expected, sort_keys=True)
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--update",
         action="store_true",
         help="replace tracked parity/cases.json with freshly generated Python results",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if args.update:
         requests = REQUESTS
         expected = python_results(requests)
-        exported = {"requests": requests, "expected": expected}
-        CASES.parent.mkdir(parents=True, exist_ok=True)
-        CASES.write_text(
-            json.dumps(exported, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
     else:
         tracked = json.loads(CASES.read_text(encoding="utf-8"))
         requests = tracked["requests"]
         expected = python_results(requests)
-        if expected != tracked["expected"]:
+        if not same_json(expected, tracked["expected"]):
             raise SystemExit("tracked Python oracle results no longer match the pinned croniter")
 
     binary = cargo_binary()
@@ -315,14 +314,19 @@ def main() -> int:
         text=True,
     )
     actual = json.loads(completed.stdout)
-    if actual != expected:
-        (CRATE / "parity" / "actual.json").write_text(json.dumps(actual, indent=2) + "\n", encoding="utf-8")
-        for index, (left, right) in enumerate(zip(actual, expected)):
-            if left != right:
-                raise SystemExit(
-                    f"case {index} mismatch ({requests[index]['op']}):\nRust: {left}\nPython: {right}"
-                )
-        raise SystemExit("Rust output length does not match Python output")
+    if not isinstance(actual, list) or len(actual) != len(expected):
+        raise SystemExit("Rust output must be an array with one record per Python case")
+    for index, (left, right) in enumerate(zip(actual, expected)):
+        if not same_json(left, right):
+            raise SystemExit(
+                f"case {index} mismatch ({requests[index]['op']}):\nRust: {left}\nPython: {right}"
+            )
+    if args.update:
+        exported = {"requests": requests, "expected": expected}
+        CASES.parent.mkdir(parents=True, exist_ok=True)
+        CASES.write_text(
+            json.dumps(exported, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
     print(f"schedule parity OK ({len(expected)} cases)")
     return 0
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import socket
 import subprocess
@@ -11,9 +12,9 @@ import time
 from pathlib import Path
 
 
-def descendants(pid: int) -> set[int]:
+def descendants(pid: int, proc: Path = Path("/proc")) -> set[int]:
     children: dict[int, list[int]] = {}
-    for entry in Path("/proc").iterdir():
+    for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
         try:
@@ -22,7 +23,7 @@ def descendants(pid: int) -> set[int]:
                 next(line for line in status.splitlines() if line.startswith("PPid:"))
                 .split()[1]
             )
-        except (FileNotFoundError, ProcessLookupError, StopIteration, ValueError):
+        except (FileNotFoundError, ProcessLookupError, PermissionError, StopIteration, ValueError):
             continue
         children.setdefault(parent, []).append(int(entry.name))
 
@@ -46,7 +47,7 @@ def wait_until(predicate, timeout: float, description: str) -> None:
     raise SystemExit(f"timed out waiting for {description}")
 
 
-def run_case(repo: Path, binary: Path, before: set[Path], abrupt: bool) -> int:
+def run_case(repo: Path, binary: Path, fixture_dir: Path, abrupt: bool) -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -54,16 +55,19 @@ def run_case(repo: Path, binary: Path, before: set[Path], abrupt: bool) -> int:
     env = {
         key: value
         for key, value in os.environ.items()
-        if key in {"HOME", "LANG", "LC_ALL", "PATH", "TMPDIR", "VIRTUAL_ENV"}
+        if key in {"HOME", "LANG", "LC_ALL", "PATH", "VIRTUAL_ENV"}
     }
     env["PORT"] = str(port)
+    env["TMPDIR"] = str(fixture_dir)
     process = subprocess.Popen([binary], cwd=repo, env=env)
     tracked: set[int] = set()
     try:
         def started() -> bool:
             nonlocal tracked
+            if process.poll() is not None:
+                raise SystemExit(f"front door exited before readiness: {process.returncode}")
             tracked = descendants(process.pid)
-            if not tracked:
+            if not tracked or not any(fixture_dir.glob("guerite-rust-fixture-*")):
                 return False
             try:
                 with socket.create_connection(("127.0.0.1", port), timeout=0.1):
@@ -83,7 +87,7 @@ def run_case(repo: Path, binary: Path, before: set[Path], abrupt: bool) -> int:
             "fixture descendants to exit",
         )
         wait_until(
-            lambda: set(Path(tempfile.gettempdir()).glob("guerite-rust-fixture-*")) <= before,
+            lambda: not any(fixture_dir.glob("guerite-rust-fixture-*")),
             10,
             "temporary fixture state to be removed",
         )
@@ -98,18 +102,22 @@ def run_case(repo: Path, binary: Path, before: set[Path], abrupt: bool) -> int:
                 process.wait(timeout=5)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args(argv)
     if not sys.platform.startswith("linux"):
         raise SystemExit("process lifecycle verification currently requires Linux prctl semantics")
 
     repo = Path(__file__).resolve().parents[1]
-    binary = Path(sys.argv[1]).resolve()
+    binary = args.binary.resolve()
     if not binary.is_file():
         raise SystemExit(f"missing front-door binary: {binary}")
 
-    before = set(Path(tempfile.gettempdir()).glob("guerite-rust-fixture-*"))
-    graceful = run_case(repo, binary, before, abrupt=False)
-    abrupt = run_case(repo, binary, before, abrupt=True)
+    with tempfile.TemporaryDirectory(prefix="guerite-lifecycle-check-") as temporary:
+        fixture_dir = Path(temporary)
+        graceful = run_case(repo, binary, fixture_dir, abrupt=False)
+        abrupt = run_case(repo, binary, fixture_dir, abrupt=True)
     print(
         f"process lifecycle: graceful {graceful} descendants and "
         f"abrupt {abrupt} descendants cleaned"

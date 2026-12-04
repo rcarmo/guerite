@@ -22,6 +22,6 @@ pub use persistence::{
 pub use policy::{Action, GateDecision, RestartFailure};
 pub use recovery::{
     RecoveryInfo, RecoveryType, StalledUpgrade, manual_upgrade_resolved, parse_recovery_info,
-    recovery_name, resolve_recovery_base_name, strip_guerite_suffix,
+    resolve_recovery_base_name, strip_guerite_suffix,
 };
 pub use state::{KnownContainer, MonitorState, UpgradeState};
