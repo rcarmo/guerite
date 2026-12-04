@@ -57,6 +57,11 @@ With rolling restart enabled, Rust breaks ties between ready containers in the s
 by base name. Python's order for unrelated names is not stable. Declare a dependency when the order
 matters instead of relying on listing order.
 
+Dry-run skips interrupted-upgrade recovery and leaves its journal in place. Orphan promotion
+requires the recorded container ID and image, plus any recorded temporary name. An orphan
+replacement needs a recorded temporary name and proof that the original ID is absent. After
+renaming an original during recovery, Rust rechecks the replacement before starting the original.
+
 ## Current cut-over holds
 
 1. Required-fresh Gortex compare review is still **BLOCK**: zero rule findings, but 51 of 282 changed files have CRITICAL blast-radius risk, including 42 without graph-associated covering tests. Private tests passing do not satisfy that graph/coverage gate.

@@ -793,14 +793,29 @@ impl EffectsService {
                 continue;
             }
 
-            if old_name == Some(old_temp_name)
-                && self
+            if old_name == Some(old_temp_name) {
+                if self
                     .engine
                     .rename_container(&container_id, base_name)
                     .await
                     .is_err()
-            {
-                continue;
+                {
+                    continue;
+                }
+                // The rename was a separate Engine operation. The replacement
+                // may have started while it was in flight; hold before Start
+                // so the two containers cannot be started on shared data by us.
+                let Ok(replacement_before_start) = self.inspect_value(replacement_id).await else {
+                    continue;
+                };
+                if !replacement_stopped_exact(
+                    &replacement_before_start,
+                    replacement_id,
+                    replacement_temp_name,
+                    target_image_id,
+                ) {
+                    continue;
+                }
             }
             if self.engine.start_container(&container_id).await.is_err() {
                 continue;
@@ -1053,6 +1068,12 @@ impl LifecycleService for EffectsService {
         state: &mut MonitorState,
     ) -> Result<Vec<String>, EngineError> {
         if state.upgrades.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.settings.dry_run {
+            if phase == "stalled-upgrades" {
+                tracing::info!("Dry-run enabled; leaving upgrade recovery evidence in place");
+            }
             return Ok(Vec::new());
         }
         let stalled_without_evidence = state

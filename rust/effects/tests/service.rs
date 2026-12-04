@@ -39,10 +39,36 @@ struct FakeMutation {
     error_paths: Arc<Mutex<std::collections::BTreeSet<String>>>,
     status_sequences: Arc<Mutex<BTreeMap<String, std::collections::VecDeque<u16>>>>,
     reinspection_overrides: Arc<Mutex<BTreeMap<String, Value>>>,
+    reinspection_override_at: Arc<Mutex<BTreeMap<String, usize>>>,
     inspection_counts: Arc<Mutex<BTreeMap<String, usize>>>,
     create_delay: Arc<Mutex<Duration>>,
     fail_create: Arc<Mutex<bool>>,
     create_response_id: Arc<Mutex<Option<String>>>,
+}
+
+impl FakeMutation {
+    fn reinspection_override(&self, id: &str) -> Option<Value> {
+        let mut counts = self.inspection_counts.lock().expect("inspection counts");
+        let count = counts.entry(id.to_owned()).or_default();
+        *count += 1;
+        let current = *count;
+        drop(counts);
+        let override_at = self
+            .reinspection_override_at
+            .lock()
+            .expect("override index")
+            .get(id)
+            .copied()
+            .unwrap_or(2);
+        if current < override_at {
+            return None;
+        }
+        self.reinspection_overrides
+            .lock()
+            .expect("reinspection overrides")
+            .get(id)
+            .cloned()
+    }
 }
 
 #[async_trait]
@@ -83,21 +109,7 @@ impl MutationEngine for FakeMutation {
                 .path
                 .trim_start_matches("/containers/")
                 .trim_end_matches("/json");
-            let mut counts = self.inspection_counts.lock().expect("inspection counts");
-            let count = counts.entry(encoded.to_owned()).or_default();
-            *count += 1;
-            let current = *count;
-            drop(counts);
-            let override_value = (current > 1)
-                .then(|| {
-                    self.reinspection_overrides
-                        .lock()
-                        .expect("reinspection overrides")
-                        .get(encoded)
-                        .cloned()
-                })
-                .flatten();
-            override_value
+            self.reinspection_override(encoded)
                 .or_else(|| {
                     self.inspections
                         .lock()
@@ -1448,37 +1460,9 @@ async fn proven_cleanup_save_failure_is_reported_and_same_process_retry_does_not
 
 #[tokio::test]
 async fn proven_replacement_cleanup_restores_old_then_deletes_exact_stopped_new_nonforce() {
-    let fake = FakeMutation::default();
+    let fake = recovery_drift_fixture("none");
     let old_temp = "app-guerite-old-old-id";
     let new_temp = "app-guerite-new-old-id";
-    fake.inspections.lock().expect("inspect").insert(
-        "old-id".into(),
-        json!({
-            "Id": "old-id", "Name": format!("/{old_temp}"), "Image": "sha256:old",
-            "Created": "2020-01-01T00:00:00Z", "Config": {"Labels": {}},
-            "State": {"Running": false, "Health": {"Status": "healthy"}}
-        }),
-    );
-    fake.reinspection_overrides
-        .lock()
-        .expect("overrides")
-        .insert(
-            "old-id".into(),
-            json!({
-                "Id": "old-id", "Name": "/app", "Image": "sha256:old",
-                "Created": "2020-01-01T00:00:00Z",
-                "Config": {"Labels": {}, "Healthcheck": {"Test": ["CMD", "true"]}},
-                "State": {"Running": true, "Status": "running", "Health": {"Status": "healthy"}}
-            }),
-        );
-    fake.inspections.lock().expect("inspect").insert(
-        "replacement-id".into(),
-        json!({
-            "Id": "replacement-id", "Name": format!("/{new_temp}"), "Image": "sha256:new",
-            "Created": "2020-01-01T00:00:01Z", "Config": {"Labels": {}},
-            "State": {"Running": false, "Status": "exited"}
-        }),
-    );
     let temp = tempfile::tempdir().expect("temp");
     let state_store = store(&temp);
     let service = service(&fake, state_store.clone());
@@ -1537,7 +1521,24 @@ async fn proven_replacement_cleanup_restores_old_then_deletes_exact_stopped_new_
             request.path == "/containers/replacement-id" && request.method == http::Method::DELETE
         })
         .expect("delete index");
-    assert!(restore < start && start < old_proof && old_proof < delete_index);
+    let replacement_proofs: Vec<_> = requests
+        .iter()
+        .enumerate()
+        .filter_map(|(index, request)| {
+            (request.path == "/containers/replacement-id/json").then_some(index)
+        })
+        .collect();
+    let [initial, prestart, final_proof] = replacement_proofs.as_slice() else {
+        panic!("expected three replacement proofs: {replacement_proofs:?}");
+    };
+    assert!(
+        *initial < restore
+            && restore < *prestart
+            && *prestart < start
+            && start < old_proof
+            && old_proof < *final_proof
+            && *final_proof < delete_index
+    );
     assert!(remove.query.contains(&("force".into(), "false".into())));
     assert!(remove.query.contains(&("v".into(), "false".into())));
 }
@@ -1723,9 +1724,14 @@ fn recovery_drift_fixture(drift: &str) -> FakeMutation {
         "State": {"Running": false, "Status": "exited"}
     });
     match drift {
-        "replacement-running" => replacement_final["State"]["Running"] = json!(true),
-        "replacement-name" => replacement_final["Name"] = json!("/other"),
-        "replacement-image" => replacement_final["Image"] = json!("sha256:other"),
+        "none" => {}
+        "replacement-running" | "prestart-running" => {
+            replacement_final["State"]["Running"] = json!(true);
+        }
+        "replacement-name" | "prestart-name" => replacement_final["Name"] = json!("/other"),
+        "replacement-image" | "prestart-image" => {
+            replacement_final["Image"] = json!("sha256:other");
+        }
         "old-health" => old_final["State"]["Health"]["Status"] = json!("unhealthy"),
         "old-health-malformed" => old_final["State"]["Health"] = json!("healthy"),
         "old-paused" => old_final["State"]["Paused"] = json!(true),
@@ -1748,6 +1754,14 @@ fn recovery_drift_fixture(drift: &str) -> FakeMutation {
         .lock()
         .expect("overrides")
         .insert("replacement-id".into(), replacement_final);
+    if drift.starts_with("replacement-") {
+        // Change the third read, after the original has started. The second
+        // must still attest that the replacement is stopped before Start.
+        fake.reinspection_override_at
+            .lock()
+            .expect("override index")
+            .insert("replacement-id".into(), 3);
+    }
     fake
 }
 
@@ -1756,7 +1770,8 @@ async fn assert_recovery_drift_held(drift: &str) {
     let new_temp = "app-guerite-new-old-id";
     let fake = recovery_drift_fixture(drift);
     let temp = tempfile::tempdir().expect("temp");
-    let service = service(&fake, store(&temp));
+    let state_store = store(&temp);
+    let service = service(&fake, state_store.clone());
     let mut state = MonitorState::default();
     state.health_backoff.insert(
         "old-id".into(),
@@ -1778,24 +1793,41 @@ async fn assert_recovery_drift_held(drift: &str) {
         },
     );
 
+    state_store
+        .save_upgrades(&state)
+        .expect("persist prior upgrade evidence");
+    let durable_before = state_store.load().state.upgrades;
     let events = service
         .recover("stalled-upgrades", &mut state)
         .await
         .expect("drift is held or restored fail-closed");
+    assert_eq!(
+        state_store.load().state.upgrades,
+        durable_before,
+        "{drift}: preserve authoritative evidence"
+    );
     let requests = requests(&fake);
     assert!(state.upgrades.contains_key("old-id"), "{drift}");
+    let held_before_start = drift.starts_with("prestart-");
+    assert_eq!(
+        requests
+            .iter()
+            .any(|request| request.path == "/containers/old-id/start"),
+        !held_before_start,
+        "{drift}: only fresh stopped evidence permits Start"
+    );
     assert_eq!(
         requests
             .iter()
             .filter(|request| request.path == "/containers/old-id/json")
             .count(),
-        2,
-        "{drift}: initial and post-restore proof must both occur"
+        if held_before_start { 1 } else { 2 },
+        "{drift}: initial and allowed post-restore proof"
     );
     let replacement_proofs = if drift.starts_with("replacement-") {
-        2
+        3
     } else {
-        1
+        2
     };
     assert_eq!(
         requests
@@ -1810,11 +1842,6 @@ async fn assert_recovery_drift_held(drift: &str) {
         .find(|request| request.path == "/containers/old-id/rename")
         .expect("restore rename after valid initial evidence");
     assert_eq!(rename.method, http::Method::POST);
-    assert!(
-        requests
-            .iter()
-            .any(|request| request.path == "/containers/old-id/start")
-    );
     assert!(
         requests
             .iter()
@@ -1842,6 +1869,68 @@ async fn final_replacement_drift_never_deletes_replacement() {
     ] {
         assert_recovery_drift_held(drift).await;
     }
+}
+
+#[tokio::test]
+async fn replacement_drift_after_original_rename_blocks_start_and_delete() {
+    for drift in ["prestart-running", "prestart-name", "prestart-image"] {
+        assert_recovery_drift_held(drift).await;
+    }
+}
+
+#[tokio::test]
+async fn dry_run_does_not_restore_or_delete_an_interrupted_upgrade() {
+    let fake = recovery_drift_fixture("none");
+    let temp = tempfile::tempdir().expect("temp");
+    let state_store = store(&temp);
+    let settings = Settings {
+        dry_run: true,
+        ..Settings::default()
+    };
+    let service = EffectsService::from_transport(
+        Arc::new(fake.clone()),
+        "1.47",
+        settings,
+        state_store.clone(),
+    )
+    .expect("dry-run service");
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "old-id".into(),
+        UpgradeState {
+            original_image_id: Some("sha256:old".into()),
+            target_image_id: Some("sha256:new".into()),
+            started_at: Some(chrono::Utc::now() - chrono::Duration::hours(2)),
+            status: "in-progress".into(),
+            base_name: Some("app".into()),
+            replacement_id: Some("replacement-id".into()),
+            old_temp_name: Some("app-guerite-old-old-id".into()),
+            replacement_temp_name: Some("app-guerite-new-old-id".into()),
+        },
+    );
+    state
+        .health_backoff
+        .insert("old-id".into(), chrono::Utc::now());
+    state_store
+        .save_upgrades(&state)
+        .expect("initial durable evidence");
+    let journal = &state_store.paths().upgrades;
+    let durable_before = std::fs::read(journal).expect("prior evidence");
+    let before = state.clone();
+    for phase in ["stalled-upgrades", "manual-intervention", "failed-upgrades"] {
+        let events = service
+            .recover(phase, &mut state)
+            .await
+            .expect("dry-run recovery hold");
+        assert_eq!(events, [] as [String; 0]);
+    }
+    assert_eq!(state.upgrades, before.upgrades);
+    assert_eq!(state.health_backoff, before.health_backoff);
+    assert_eq!(
+        std::fs::read(journal).expect("retained evidence"),
+        durable_before
+    );
+    assert_eq!(requests(&fake), [] as [RawRequest; 0]);
 }
 
 #[tokio::test]

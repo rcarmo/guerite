@@ -25,6 +25,7 @@ struct FakeEngine {
     calls: Mutex<Vec<String>>,
     prune: Mutex<PruneReport>,
     recover_error: Mutex<Option<(&'static str, EngineError)>>,
+    hook_error: Mutex<Option<EngineError>>,
     cancel_on_action: Mutex<Option<tokio_util::sync::CancellationToken>>,
     cancel_on_pull: Mutex<Option<tokio_util::sync::CancellationToken>>,
     cancel_on_hook: Mutex<Option<tokio_util::sync::CancellationToken>>,
@@ -123,7 +124,7 @@ impl ScanEngine for FakeEngine {
             "hook:{}:{}",
             request.name, request.container.view.name
         ));
-        Ok(())
+        self.hook_error.lock().unwrap().take().map_or(Ok(()), Err)
     }
 
     async fn prune(
@@ -1097,7 +1098,7 @@ async fn cancellation_after_one_action_does_not_start_the_next_container() {
 }
 
 #[tokio::test]
-async fn recoverable_recovery_failure_is_recorded_but_fatal_save_fails_scan() {
+async fn recoverable_recovery_failure_emits_the_operator_warning_event() {
     let fake = FakeEngine::new();
     *fake.recover_error.lock().unwrap() = Some((
         "manual-intervention",
@@ -1113,4 +1114,41 @@ async fn recoverable_recovery_failure_is_recorded_but_fatal_save_fails_scan() {
         .trace
         .iter()
         .any(|event| matches!(event, TraceEvent::Skip { reason, .. } if reason.contains("inspection unavailable"))));
+    assert!(report.trace.iter().any(|event| matches!(event, TraceEvent::EffectFailed { stage, recoverable: true } if stage == "manual-intervention")));
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call == "recover:failed-upgrades")
+    );
+}
+
+#[tokio::test]
+async fn nonfatal_check_hook_failure_emits_a_warning_without_stopping_the_scan() {
+    let mut fake = FakeEngine::new();
+    let settings = Settings {
+        lifecycle_hooks_enabled: true,
+        ..settings()
+    };
+    *fake.hook_error.lock().unwrap() = Some(EngineError::recoverable("private fixture error"));
+    fake.lists.insert(
+        settings.restart_label.clone(),
+        Ok(vec![container(
+            "worker",
+            [
+                (settings.restart_label.as_str(), "* * * * *"),
+                (settings.pre_check_label.as_str(), "echo fixture"),
+            ],
+        )]),
+    );
+    let report = Scan::new(&fake, &settings, &mut ScanState::default(), now(), "host")
+        .run_once()
+        .await
+        .unwrap();
+    assert!(report.trace.iter().any(|event| matches!(event, TraceEvent::EffectFailed { stage, recoverable: true } if stage == "pre-check")));
+    assert_eq!(report.metrics.containers_updated, 1);
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|call| call.starts_with("action:Restart:worker:"))
+    );
 }

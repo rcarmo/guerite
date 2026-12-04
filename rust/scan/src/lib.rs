@@ -1117,6 +1117,10 @@ impl<'a> Scan<'a> {
             })
             .await
         {
+            report.trace.push(TraceEvent::EffectFailed {
+                stage: name.into(),
+                recoverable: error.recoverable,
+            });
             report.event_log.push(format!(
                 "{name} hook failed for {}: {}",
                 container.view.name, error.message
@@ -1130,18 +1134,12 @@ impl<'a> Scan<'a> {
         report: &mut ScanReport,
     ) -> Result<(), EngineError> {
         match self.engine.recover(stage, &mut self.state.monitor).await {
-            Ok(events) => report.event_log.extend(events),
-            Err(error) => {
-                report.trace.push(TraceEvent::Skip {
-                    container: "recovery".into(),
-                    reason: format!("{stage}: {}", error.message),
-                });
-                if !error.recoverable {
-                    return Err(error);
-                }
+            Ok(events) => {
+                report.event_log.extend(events);
+                Ok(())
             }
+            Err(error) => self.record_effect_error(error, report, stage),
         }
-        Ok(())
     }
 
     async fn flush_notifications(&mut self, report: &mut ScanReport) -> Result<(), EngineError> {

@@ -305,8 +305,7 @@ fn recover_orphans<E: RecoveryEngine>(
                 })
             })
             .count();
-        if info.recovery_type == RecoveryType::Failed
-            || !persisted_identity_matches(state, &info, container)
+        if !persisted_identity_matches(state, &info, container, &containers)
             || same_type != 1
             || group.len() != 1
             || (info.recovery_type == RecoveryType::New && old_bases.contains_key(&info.base_name))
@@ -334,24 +333,48 @@ fn persisted_identity_matches(
     state: &MonitorState,
     info: &guerite_state::RecoveryInfo,
     container: &ContainerValue,
+    inventory: &[ContainerValue],
 ) -> bool {
-    state
+    let mut matching = state
         .upgrades
-        .values()
-        .filter(|upgrade| upgrade.base_name.as_deref() == Some(info.base_name.as_str()))
-        .filter(|upgrade| match info.recovery_type {
-            RecoveryType::Old => upgrade
-                .original_image_id
-                .as_deref()
-                .is_some_and(|expected| container.image_id.as_deref() == Some(expected)),
-            RecoveryType::New => upgrade
-                .target_image_id
-                .as_deref()
-                .is_some_and(|expected| container.image_id.as_deref() == Some(expected)),
-            RecoveryType::Failed => false,
-        })
-        .count()
-        == 1
+        .iter()
+        .filter(|(_, upgrade)| upgrade.base_name.as_deref() == Some(info.base_name.as_str()));
+    let Some((original_id, upgrade)) = matching.next() else {
+        return false;
+    };
+    if matching.next().is_some()
+        || upgrade.status != "in-progress"
+        || original_id.is_empty()
+        || container.id.is_empty()
+    {
+        return false;
+    }
+    let expected_image = match info.recovery_type {
+        RecoveryType::Old
+            if original_id == &container.id
+                && upgrade
+                    .old_temp_name
+                    .as_ref()
+                    .is_none_or(|name| name == &container.name)
+                && upgrade
+                    .replacement_id
+                    .as_ref()
+                    .is_none_or(|id| !inventory.iter().any(|entry| &entry.id == id)) =>
+        {
+            upgrade.original_image_id.as_deref()
+        }
+        RecoveryType::New
+            if original_id != &container.id
+                && upgrade.replacement_id.as_ref() == Some(&container.id)
+                && upgrade.replacement_temp_name.as_ref() == Some(&container.name)
+                && !inventory.iter().any(|entry| &entry.id == original_id) =>
+        {
+            upgrade.target_image_id.as_deref()
+        }
+        _ => return false,
+    };
+    expected_image
+        .is_some_and(|image| !image.is_empty() && container.image_id.as_deref() == Some(image))
 }
 
 fn attempt_stalled_rollback<E: RecoveryEngine>(

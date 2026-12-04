@@ -405,7 +405,9 @@ fn stalled_recovery_reports_state_save_failure_without_hiding_transition() {
 #[test]
 fn orphan_old_restore_renames_then_starts_and_reports_failed_start() {
     let mut state = stalled_state();
-    state.upgrades.get_mut("tracked").unwrap().started_at = Some(now());
+    let mut upgrade = state.upgrades.remove("tracked").unwrap();
+    upgrade.started_at = Some(now());
+    state.upgrades.insert("old".into(), upgrade);
     let mut engine = FakeEngine {
         containers: vec![container(
             "old",
@@ -572,6 +574,140 @@ fn orphan_new_with_old_peer_is_an_explicit_ambiguity_hold() {
             .iter()
             .any(|outcome| matches!(outcome, RecoveryOutcome::ManualJoinAmbiguous { .. }))
     );
+}
+
+#[test]
+fn orphan_promotion_requires_the_recorded_old_or_replacement_identity() {
+    for (candidate, id, proof_id, proof_name, old_present) in [
+        ("old", "decoy", None, None, false),
+        (
+            "old",
+            "tracked",
+            None,
+            Some("app-guerite-old-different"),
+            false,
+        ),
+        ("new", "new-id", None, None, false),
+        (
+            "new",
+            "other-id",
+            Some("new-id"),
+            Some("app-guerite-new-test"),
+            false,
+        ),
+        (
+            "new",
+            "new-id",
+            Some("new-id"),
+            Some("app-guerite-new-different"),
+            false,
+        ),
+        (
+            "new",
+            "new-id",
+            Some("new-id"),
+            Some("app-guerite-new-test"),
+            true,
+        ),
+        (
+            "new",
+            "tracked",
+            Some("tracked"),
+            Some("app-guerite-new-test"),
+            false,
+        ),
+    ] {
+        let mut state = stalled_state();
+        let upgrade = state.upgrades.get_mut("tracked").unwrap();
+        upgrade.started_at = Some(now());
+        if candidate == "old" {
+            upgrade.old_temp_name = proof_name.map(str::to_owned);
+        } else {
+            upgrade.replacement_id = proof_id.map(str::to_owned);
+            upgrade.replacement_temp_name = proof_name.map(str::to_owned);
+        }
+        let before = state.upgrades.clone();
+        let mut engine = FakeEngine {
+            containers: vec![container(
+                id,
+                &format!("app-guerite-{candidate}-test"),
+                &format!("sha256:{candidate}"),
+                true,
+                50,
+            )],
+            ..FakeEngine::default()
+        };
+        if old_present {
+            engine.containers.push(container(
+                "tracked",
+                "renamed-out-of-band",
+                "sha256:old",
+                true,
+                50,
+            ));
+        }
+        let result = recover_upgrade_state(
+            &mut state,
+            &mut engine,
+            &mut FakeSaves::default(),
+            &options(),
+            now(),
+            &BTreeMap::new(),
+        );
+        assert!(
+            engine
+                .calls
+                .iter()
+                .all(|call| !call.starts_with("rename:") && !call.starts_with("start:")),
+            "unsafe promotion: {candidate} {id} {proof_id:?} {proof_name:?} {old_present}"
+        );
+        assert!(
+            result
+                .outcomes
+                .iter()
+                .any(|outcome| matches!(outcome, RecoveryOutcome::ManualJoinAmbiguous { .. }))
+        );
+        assert_eq!(state.upgrades, before);
+    }
+}
+
+#[test]
+fn recorded_replacement_can_promote_when_its_original_is_absent() {
+    let mut state = stalled_state();
+    let upgrade = state.upgrades.get_mut("tracked").unwrap();
+    upgrade.started_at = Some(now());
+    upgrade.replacement_id = Some("new-id".into());
+    upgrade.replacement_temp_name = Some("app-guerite-new-test".into());
+    let mut engine = FakeEngine {
+        containers: vec![container(
+            "new-id",
+            "app-guerite-new-test",
+            "sha256:new",
+            true,
+            50,
+        )],
+        ..FakeEngine::default()
+    };
+    let result = recover_upgrade_state(
+        &mut state,
+        &mut engine,
+        &mut FakeSaves::default(),
+        &options(),
+        now(),
+        &BTreeMap::new(),
+    );
+    assert!(
+        engine
+            .calls
+            .windows(2)
+            .any(|pair| pair == ["rename:new-id:app", "start:new-id"])
+    );
+    assert!(result.outcomes.contains(&RecoveryOutcome::OrphanPromoted {
+        container_id: "new-id".into(),
+        name: "app".into(),
+        source: RecoveryType::New,
+        start_succeeded: true
+    }));
 }
 
 #[test]
