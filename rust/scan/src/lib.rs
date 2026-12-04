@@ -363,11 +363,20 @@ impl<'a> Scan<'a> {
                 .announce_startup(&report.schedules, &clock)
                 .await?;
         }
-        let detections = self.state.monitor.observe_known_containers(known);
-        if !detections.is_empty() {
-            report
+        // A partial first snapshot cannot distinguish pre-existing workloads from new ones.
+        // After the baseline is established, partial discovery still gives positive evidence.
+        if self.state.monitor.known_initialized
+            || !report
                 .trace
-                .push(TraceEvent::Detection { names: detections });
+                .iter()
+                .any(|event| matches!(event, TraceEvent::DiscoveryFailed { .. }))
+        {
+            let detections = self.state.monitor.observe_known_containers(known);
+            if !detections.is_empty() {
+                report
+                    .trace
+                    .push(TraceEvent::Detection { names: detections });
+            }
         }
 
         for stage in ["stalled-upgrades", "manual-intervention", "failed-upgrades"] {

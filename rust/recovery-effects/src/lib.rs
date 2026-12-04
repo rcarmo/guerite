@@ -745,22 +745,17 @@ pub fn run_prune<E: PruneEngine>(
         let eligible = names.contains(&base)
             && container.created_at.is_some_and(|created| created <= now)
             && age_seconds.is_some_and(|age| age >= options.rollback_grace_seconds)
-            && container.running.is_some();
+            && container.running == Some(false);
         if !eligible {
             remaining.push(OutcomeRef::Kept(container));
             continue;
         }
-        match engine.remove_container(&container.id, true) {
+        match engine.remove_container(&container.id, false) {
             Ok(()) => {
                 let age = age_seconds.unwrap_or(0);
                 if options.notify {
                     events.push(format!(
-                        "Removed stale {}rollback container {}",
-                        if container.running == Some(true) {
-                            "running "
-                        } else {
-                            ""
-                        },
+                        "Removed stale rollback container {}",
                         container.name
                     ));
                 }

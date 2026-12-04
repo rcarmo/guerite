@@ -1118,6 +1118,48 @@ async fn recovery_promotes_unique_old_orphan_through_same_mutation_transport() {
 }
 
 #[tokio::test]
+async fn recovery_and_prune_hold_when_initial_inspect_does_not_match_listed_id() {
+    let fake = FakeMutation::default();
+    *fake.list.lock().expect("list") = vec![json!({
+        "Id": "listed-id", "Names": ["/app-guerite-old-12345678"], "ImageID": "sha256:old",
+        "State": "exited", "Created": 1, "Labels": {}
+    })];
+    fake.inspections.lock().expect("inspect").insert(
+        "listed-id".into(),
+        json!({
+            "Id": "another-id", "Name": "/app-guerite-old-12345678", "Image": "sha256:old",
+            "State": {"Running": false, "Status": "exited"}
+        }),
+    );
+    let temp = tempfile::tempdir().expect("temp");
+    let service = service(&fake, store(&temp));
+    let mut state = MonitorState::default();
+    state.upgrades.insert(
+        "listed-id".into(),
+        UpgradeState {
+            status: "in-progress".into(),
+            original_image_id: Some("sha256:old".into()),
+            ..UpgradeState::default()
+        },
+    );
+    let before = state.upgrades.clone();
+    let recovery = service.recover("stalled-upgrades", &mut state).await;
+    let prune = service
+        .prune(PruneRequest { notify: true }, &mut MonitorState::default())
+        .await;
+    for result in [recovery.map(|_| ()), prune.map(|_| ())] {
+        let error = result.expect_err("mismatched inspect identity must hold the operation");
+        assert!(error.recoverable && error.message.contains("identity"));
+    }
+    assert_eq!(state.upgrades, before);
+    assert!(
+        requests(&fake)
+            .iter()
+            .all(|request| request.method == http::Method::GET)
+    );
+}
+
+#[tokio::test]
 async fn quarantined_failed_container_is_listed_inspected_and_never_promoted() {
     let fake = FakeMutation::default();
     let failed_name = "app-guerite-failed-12345678";
@@ -2016,7 +2058,7 @@ async fn stale_rollback_removal_and_prune_are_transcribed() {
         "rollback-id".into(),
         json!({
             "Id": "rollback-id", "Name": "/app-guerite-old-12345678", "Image": "sha256:old",
-            "Created": old, "Config": {"Labels": {}}, "State": {"Running": false}
+            "Created": old, "Config": {"Labels": {}}, "State": {"Running": false, "Status": "exited"}
         }),
     );
     let temp = tempfile::tempdir().expect("temp");
@@ -2043,13 +2085,24 @@ async fn stale_rollback_removal_and_prune_are_transcribed() {
 }
 
 #[tokio::test]
-async fn prune_reinspection_refuses_changed_name_image_and_running_state() {
-    for drift in ["id", "name", "image", "running", "unknown-running"] {
+async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() {
+    for drift in [
+        "id",
+        "name",
+        "image",
+        "running",
+        "unknown-running",
+        "status",
+        "unknown-status",
+        "paused",
+        "restarting",
+        "malformed-restarting",
+    ] {
         let fake = FakeMutation::default();
         let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
         let mut inspection = json!({
             "Id": "rollback-id", "Name": "/app-guerite-old-12345678", "Image": "sha256:old",
-            "Created": old, "Config": {"Labels": {}}, "State": {"Running": false}
+            "Created": old, "Config": {"Labels": {}}, "State": {"Running": false, "Status": "exited"}
         });
         let stable = inspection.clone();
         match drift {
@@ -2063,6 +2116,16 @@ async fn prune_reinspection_refuses_changed_name_image_and_running_state() {
                     .expect("state")
                     .remove("Running");
             }
+            "status" => inspection["State"]["Status"] = json!("removing"),
+            "unknown-status" => {
+                inspection["State"]
+                    .as_object_mut()
+                    .expect("state")
+                    .remove("Status");
+            }
+            "paused" => inspection["State"]["Paused"] = json!(true),
+            "restarting" => inspection["State"]["Restarting"] = json!(true),
+            "malformed-restarting" => inspection["State"]["Restarting"] = json!("true"),
             _ => unreachable!(),
         }
         *fake.list.lock().expect("list") = vec![
@@ -2109,13 +2172,46 @@ async fn prune_reinspection_refuses_changed_name_image_and_running_state() {
             report
                 .messages
                 .iter()
-                .any(|message| message.contains("Skipping prune"))
+                .any(|message| message.contains("Skipping prune")),
+            "prune must hold on {drift}"
         );
         assert!(
-            requests(&fake)
-                .iter()
-                .all(|request| request.method != http::Method::DELETE)
+            requests(&fake).iter().all(|request| {
+                request.method != http::Method::DELETE && request.path != "/images/prune"
+            }),
+            "unexpected mutation on {drift}"
         );
+    }
+}
+
+#[tokio::test]
+async fn incomplete_upgrade_state_holds_prune_without_guessing_image_identity() {
+    for status in ["in-progress", "failed"] {
+        let fake = FakeMutation::default();
+        let temp = tempfile::tempdir().expect("temp");
+        let service = service(&fake, store(&temp));
+        let mut state = MonitorState::default();
+        state.upgrades.insert(
+            "old-id".into(),
+            UpgradeState {
+                status: status.into(),
+                ..UpgradeState::default()
+            },
+        );
+        let before = state.upgrades.clone();
+        let report = service
+            .prune(PruneRequest { notify: true }, &mut state)
+            .await
+            .expect("prune hold");
+        assert!(
+            report
+                .messages
+                .iter()
+                .any(|message| message.contains("Skipping prune")),
+            "missing hold for {status}"
+        );
+        assert_eq!(state.upgrades, before);
+        assert_eq!(requests(&fake), [] as [RawRequest; 0]);
     }
 }
 

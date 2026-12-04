@@ -1152,9 +1152,55 @@ async fn rollback_reports_survivors_and_protects_both_images_when_remove_sticks(
     assert_eq!(outcome.status, OutcomeStatus::RollbackFailed);
     assert_eq!(outcome.failure_point, Some(FailurePoint::Rollback));
     assert_eq!(outcome.protected_image_ids, ["sha256:new", "sha256:old"]);
+    let rollback = outcome.rollback.expect("rollback");
     assert_eq!(
-        outcome.rollback.expect("rollback").survivor_container_ids,
-        ["new-id"]
+        rollback.survivor_container_ids,
+        ["new-id", "old-id-12345678"]
+    );
+    assert!(rollback.old_name_restored);
+    assert!(!rollback.old_start_attempted);
+    assert!(
+        engine
+            .transcript()
+            .iter()
+            .all(|call| !call.starts_with("start_old:"))
+    );
+}
+
+#[tokio::test]
+async fn restored_original_that_cannot_start_is_a_failed_rollback() {
+    let engine = FakeEngine::new();
+    engine.fail(
+        "start_new",
+        EngineErrorKind::Api,
+        "replacement start failed",
+    );
+    engine.fail("start_old", EngineErrorKind::Api, "original start failed");
+    let clock = TestClock::default();
+    let health = FakeHealth {
+        outcome: HealthOutcome::Healthy,
+    };
+    let outcome = lifecycle(&engine, &clock, &health)
+        .recreate(source_container(), options())
+        .await;
+    assert_eq!(outcome.status, OutcomeStatus::RollbackFailed);
+    assert_eq!(outcome.failure_point, Some(FailurePoint::Rollback));
+    assert_eq!(outcome.protected_image_ids, ["sha256:old"]);
+    assert!(
+        outcome
+            .upgrade_effects
+            .iter()
+            .all(|effect| effect.status == guerite_lifecycle::UpgradeStatus::Failed)
+    );
+    let rollback = outcome.rollback.expect("rollback");
+    assert!(rollback.old_name_restored && rollback.old_start_attempted && rollback.new_removed);
+    assert!(!rollback.success);
+    assert_eq!(rollback.survivor_container_ids, ["old-id-12345678"]);
+    assert!(
+        rollback
+            .errors
+            .iter()
+            .any(|error| error.contains("original start failed"))
     );
 }
 

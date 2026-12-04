@@ -682,7 +682,13 @@ fn prune_removes_stale_rollbacks_only_when_base_exists_and_threshold_passed() {
     let mut engine = FakeEngine {
         containers: vec![
             container("app", "app", "sha256:live", true, 10_000),
-            container("old", "app-guerite-old-deadbeef", "sha256:old", true, 3_601),
+            container(
+                "old",
+                "app-guerite-old-deadbeef",
+                "sha256:old",
+                false,
+                3_601,
+            ),
         ],
         ..FakeEngine::default()
     };
@@ -698,6 +704,12 @@ fn prune_removes_stale_rollbacks_only_when_base_exists_and_threshold_passed() {
     );
 
     assert_eq!(engine.prune_timeout, Some(60));
+    assert!(
+        engine
+            .calls
+            .iter()
+            .any(|call| call == "remove:old:force=false")
+    );
     assert_eq!(
         engine.prune_filters.get("dangling").map(String::as_str),
         Some("false")
@@ -710,6 +722,34 @@ fn prune_removes_stale_rollbacks_only_when_base_exists_and_threshold_passed() {
                 name: "app-guerite-old-deadbeef".into(),
                 age_seconds: 3_601
             })
+    );
+}
+
+#[test]
+fn prune_retains_stale_running_rollback_and_protects_its_image() {
+    let mut engine = FakeEngine {
+        containers: vec![
+            container("app", "app", "live", true, 10_000),
+            container("old", "app-guerite-old-deadbeef", "protected", true, 4_000),
+        ],
+        ..FakeEngine::default()
+    };
+    let result = run_prune(
+        &mut engine,
+        &PruneOptions {
+            rollback_grace_seconds: 3_600,
+            timeout_seconds: None,
+            existing_timeout_seconds: None,
+            notify: true,
+        },
+        now(),
+    );
+    assert_eq!(engine.calls, ["list"]);
+    assert_eq!(
+        result.outcomes,
+        [PruneOutcome::Protected {
+            image_ids: vec!["protected".into()]
+        }]
     );
 }
 
@@ -808,7 +848,7 @@ fn nested_rollback_prune_uses_shared_repeated_suffix_strip() {
     assert!(
         engine
             .calls
-            .contains(&"remove:nested:force=true".to_owned())
+            .contains(&"remove:nested:force=false".to_owned())
     );
     assert!(result.outcomes.iter().any(|outcome| matches!(
         outcome,

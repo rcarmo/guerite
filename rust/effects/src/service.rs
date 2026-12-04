@@ -438,14 +438,22 @@ impl EffectsService {
     }
 
     async fn inspect_value(&self, id: &str) -> Result<Value, EngineFailure> {
-        self.transport
+        let response = self
+            .transport
             .request_raw(RawRequest::get(format!(
                 "/containers/{}/json",
                 escape_segment(id)
             )))
             .await
-            .map(|response| response.body)
-            .map_err(|error| recovery_failure("inspect", &error.to_string(), error.kind()))
+            .map_err(|error| recovery_failure("inspect", &error.to_string(), error.kind()))?;
+        if id.is_empty() || response.body.get("Id").and_then(Value::as_str) != Some(id) {
+            return Err(EngineFailure::new(
+                EngineFailureKind::Api,
+                "inspect",
+                "response identity does not match the requested ID",
+            ));
+        }
+        Ok(response.body)
     }
 
     async fn recovery_snapshot(
@@ -501,27 +509,32 @@ impl EffectsService {
         request: PruneRequest,
         state: &mut MonitorState,
     ) -> Result<PruneReport, EngineError> {
-        let protected_state_images = state
+        let unresolved = state
             .upgrades
             .values()
-            .filter(|upgrade| upgrade.status != "completed")
-            .flat_map(|upgrade| {
-                upgrade
-                    .original_image_id
-                    .iter()
-                    .chain(upgrade.target_image_id.iter())
-            })
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>();
-        if !protected_state_images.is_empty() {
-            return Ok(PruneReport {
-                messages: vec![format!(
+            .filter(|upgrade| upgrade.status != "completed");
+        if unresolved.clone().next().is_some() {
+            let protected: std::collections::BTreeSet<_> = unresolved
+                .flat_map(|upgrade| {
+                    [
+                        upgrade.original_image_id.as_deref(),
+                        upgrade.target_image_id.as_deref(),
+                    ]
+                })
+                .flatten()
+                .filter(|id| !id.is_empty())
+                .collect();
+            let message = if protected.is_empty() {
+                "Skipping prune while unresolved upgrade state has no proven image identity"
+                    .to_owned()
+            } else {
+                format!(
                     "Skipping prune while upgrade state protects images: {}",
-                    protected_state_images
-                        .into_iter()
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )],
+                    protected.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            };
+            return Ok(PruneReport {
+                messages: vec![message],
             });
         }
         let now = self.clock.wall_now();
@@ -1289,7 +1302,6 @@ fn replacement_stopped_exact(
     let Some(state) = value.get("State").and_then(Value::as_object) else {
         return false;
     };
-    let status = state.get("Status").and_then(Value::as_str);
     value.get("Id").and_then(Value::as_str) == Some(expected_id)
         && value.get("Image").and_then(Value::as_str) == Some(expected_image)
         && value
@@ -1297,10 +1309,20 @@ fn replacement_stopped_exact(
             .and_then(Value::as_str)
             .map(|name| name.trim_start_matches('/'))
             == Some(expected_name)
-        && state.get("Running").and_then(Value::as_bool) == Some(false)
-        && matches!(status, Some("created" | "exited"))
-        && state.get("Paused").and_then(Value::as_bool) != Some(true)
-        && state.get("Restarting").and_then(Value::as_bool) != Some(true)
+        && inspection_state_is_stopped(state)
+}
+
+fn inspection_state_is_stopped(state: &serde_json::Map<String, Value>) -> bool {
+    state.get("Running").and_then(Value::as_bool) == Some(false)
+        && matches!(
+            state.get("Status").and_then(Value::as_str),
+            Some("created" | "exited")
+        )
+        && ["Paused", "Restarting"].iter().all(|key| {
+            state
+                .get(*key)
+                .is_none_or(|value| value.as_bool() == Some(false))
+        })
 }
 
 fn validate_plan(operations: &[Operation]) -> Result<(), EngineError> {
@@ -1392,13 +1414,13 @@ fn validate_prune_identity(
             "prune candidate name changed for {expected_id}: expected {expected_name}, got {actual_name:?}"
         )));
     }
-    let actual_running = inspection
+    if !inspection
         .get("State")
-        .and_then(|state| state.get("Running"))
-        .and_then(Value::as_bool);
-    if actual_running != Some(false) {
+        .and_then(Value::as_object)
+        .is_some_and(inspection_state_is_stopped)
+    {
         return Err(EngineError::recoverable(format!(
-            "prune candidate {expected_id} is not provably stopped (Running={actual_running:?})"
+            "prune candidate {expected_id} is not provably stopped"
         )));
     }
     let actual_image = inspection.get("Image").and_then(Value::as_str);

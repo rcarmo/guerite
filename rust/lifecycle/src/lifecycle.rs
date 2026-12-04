@@ -844,11 +844,21 @@ async fn rollback(engine: &dyn Engine, state: &SwapState) -> RollbackOutcome {
         {
             Ok(()) => {
                 outcome.old_name_restored = true;
-                outcome.old_start_attempted = true;
-                if let Err(error) = engine.start_container(&state.old_id).await {
-                    outcome
-                        .errors
-                        .push(format!("start restored old container: {error}"));
+                if outcome.new_removed {
+                    outcome.old_start_attempted = true;
+                    if let Err(error) = engine.start_container(&state.old_id).await {
+                        outcome.success = false;
+                        outcome
+                            .errors
+                            .push(format!("start restored old container: {error}"));
+                        outcome.survivor_container_ids.push(state.old_id.clone());
+                    }
+                } else {
+                    // A failed Start or removal does not prove that the replacement is stopped.
+                    // Starting the original could let both containers write the same volume.
+                    outcome.success = false;
+                    outcome.errors.push("restored original name without starting: replacement removal was not confirmed".to_owned());
+                    outcome.survivor_container_ids.push(state.old_id.clone());
                 }
             }
             Err(error) => {

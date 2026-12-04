@@ -138,14 +138,13 @@ impl ScanEngine for FakeEngine {
     async fn recover(
         &self,
         stage: &str,
-        state: &mut guerite_state::MonitorState,
+        _state: &mut guerite_state::MonitorState,
     ) -> Result<Vec<String>, EngineError> {
         self.call(format!("recover:{stage}"));
         let mut configured = self.recover_error.lock().unwrap();
         if configured.as_ref().is_some_and(|(name, _)| *name == stage) {
             return Err(configured.take().unwrap().1);
         }
-        state.known_initialized = true;
         Ok(Vec::new())
     }
 
@@ -243,6 +242,75 @@ async fn discovery_uses_four_queries_deduplicates_and_survives_partial_failure()
         .trace
         .iter()
         .any(|event| matches!(event, TraceEvent::DiscoveryFailed { label, .. } if label == "guerite.recreate")));
+}
+
+#[tokio::test]
+async fn incomplete_first_discovery_does_not_seed_a_false_detection_baseline() {
+    let settings = settings();
+    let app = container("existing", [(settings.update_label.as_str(), "1 13 * * *")]);
+    for unavailable_labels in [1, 4] {
+        let mut fake = FakeEngine::new();
+        fake.lists
+            .insert(settings.update_label.clone(), Ok(vec![app.clone()]));
+        for label in [
+            &settings.health_label,
+            &settings.restart_label,
+            &settings.recreate_label,
+            &settings.update_label,
+        ]
+        .into_iter()
+        .take(unavailable_labels)
+        {
+            fake.lists.insert(
+                label.clone(),
+                Err(EngineError::recoverable("temporary discovery failure")),
+            );
+        }
+        let mut state = ScanState::default();
+        Scan::new(&fake, &settings, &mut state, now(), "host")
+            .run_once()
+            .await
+            .unwrap();
+        assert!(!state.monitor.known_initialized);
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|call| call == "recover:failed-upgrades")
+        );
+
+        fake.lists.clear();
+        fake.lists
+            .insert(settings.update_label.clone(), Ok(vec![app.clone()]));
+        let baseline = Scan::new(&fake, &settings, &mut state, now(), "host")
+            .run_once()
+            .await
+            .unwrap();
+        assert!(state.monitor.known_initialized);
+        assert!(
+            !baseline
+                .trace
+                .iter()
+                .any(|event| matches!(event, TraceEvent::Detection { .. }))
+        );
+
+        let new = container("new", [(settings.update_label.as_str(), "1 13 * * *")]);
+        fake.lists
+            .insert(settings.update_label.clone(), Ok(vec![app.clone(), new]));
+        fake.lists.insert(
+            settings.health_label.clone(),
+            Err(EngineError::recoverable("temporary discovery failure")),
+        );
+        let later = Scan::new(&fake, &settings, &mut state, now(), "host")
+            .run_once()
+            .await
+            .unwrap();
+        assert!(
+            later
+                .trace
+                .iter()
+                .any(|event| matches!(event, TraceEvent::Detection { names } if names == &["new"]))
+        );
+    }
 }
 
 #[tokio::test]
