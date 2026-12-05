@@ -1,6 +1,5 @@
 """Check failure and cleanup behavior of the migration verification tools."""
 
-import importlib.util
 import json
 import shlex
 import subprocess
@@ -11,13 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from rust import verify_process_lifecycle as process_check
 from rust.native.tools import check_monitor_parity as monitor_parity
 from rust.schedule.tools import check_parity as schedule_parity
-
-PROCESS_CHECK = Path(__file__).resolve().parents[1] / "verify-process-lifecycle.py"
-process_spec = importlib.util.spec_from_file_location("process_lifecycle", PROCESS_CHECK)
-process_check = importlib.util.module_from_spec(process_spec)
-process_spec.loader.exec_module(process_check)
 
 
 def command_output(stdout="", stderr="", status=0):

@@ -185,7 +185,7 @@ verify() {
     )
 
     verify_case_inventory
-    "$ROOT/.venv/bin/python" "$ROOT/rust/verify-process-lifecycle.py" \
+    "$ROOT/.venv/bin/python" "$ROOT/rust/verify_process_lifecycle.py" \
         "$ROOT/rust/.build/app-target/debug/guerite_launcher" \
         2>&1 | tee "$RECEIPTS/process-lifecycle.txt"
     rust-anything app replay . \
