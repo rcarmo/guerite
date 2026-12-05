@@ -690,24 +690,45 @@ impl CreateMaterializer for ExactMaterializer {
 }
 
 #[tokio::test]
-async fn neutral_materializer_rejects_unmapped_anonymous_volume() {
+async fn neutral_materializer_sends_only_supported_mounts_to_engine() {
     let fake = FakeEngine::start(FakeState::default()).await;
     let adapter = fake.adapter().await;
-    let mut request = simple_create_request();
-    request
+    let mut declared_volume = simple_create_request();
+    declared_volume
         .config
         .insert("Volumes".into(), json!({"/anonymous": {}}));
-    let error = adapter
-        .create_container(request)
-        .await
-        .expect_err("anonymous volume cannot be silently reallocated");
-    assert_eq!(error.kind, EngineErrorKind::AdapterIncompatible);
+    let mut configured_mount = simple_create_request();
+    configured_mount.host_config.insert(
+        "Mounts".into(),
+        json!([{"Type": "volume", "Source": "fixture-data", "Target": "/data"}]),
+    );
+    for input in [declared_volume, configured_mount] {
+        let error = adapter
+            .create_container(input)
+            .await
+            .expect_err("the neutral adapter cannot verify the original volume identity");
+        assert_eq!(error.kind, EngineErrorKind::AdapterIncompatible);
+    }
     assert!(
         !fake
             .requests()
             .iter()
             .any(|request| request.uri.contains("/containers/create"))
     );
+
+    let bind_mounts = json!([{"Type": "bind", "Source": "/fixture", "Target": "/data"}]);
+    let mut bind_request = simple_create_request();
+    bind_request.config.insert("Volumes".into(), json!({}));
+    bind_request
+        .host_config
+        .insert("Mounts".into(), bind_mounts.clone());
+    adapter
+        .create_container(bind_request)
+        .await
+        .expect("bind mount");
+    let requests = fake.requests();
+    let create = request(&requests, &Method::POST, "/containers/create");
+    assert_eq!(body_json(create)["HostConfig"]["Mounts"], bind_mounts);
 }
 
 #[tokio::test]
