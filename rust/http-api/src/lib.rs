@@ -55,36 +55,40 @@ impl ConnectionGate {
     }
 }
 
+#[derive(Default)]
+struct ConnectionSet {
+    closed: bool,
+    active: Vec<Weak<ConnectionGate>>,
+}
+
 #[derive(Clone, Default)]
 struct Connections {
-    active: Arc<Mutex<Vec<Weak<ConnectionGate>>>>,
+    set: Arc<Mutex<ConnectionSet>>,
 }
 
 impl Connections {
     fn track(&self) -> Arc<ConnectionGate> {
         let gate = Arc::new(ConnectionGate::default());
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        active.retain(|gate| gate.strong_count() > 0);
-        active.push(Arc::downgrade(&gate));
+        let mut set = self.set.lock().unwrap_or_else(|error| error.into_inner());
+        if set.closed {
+            // An accept racing shutdown must observe the same closed gate as a tracked peer.
+            gate.close();
+        } else {
+            set.active.retain(|gate| gate.strong_count() > 0);
+            set.active.push(Arc::downgrade(&gate));
+        }
         gate
     }
 
     fn close_all(&self) {
-        let mut active = self
-            .active
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        active.retain(|gate| {
-            if let Some(gate) = gate.upgrade() {
-                gate.close();
-                true
-            } else {
-                false
-            }
-        });
+        let active = {
+            let mut set = self.set.lock().unwrap_or_else(|error| error.into_inner());
+            set.closed = true;
+            std::mem::take(&mut set.active)
+        };
+        for gate in active.iter().filter_map(Weak::upgrade) {
+            gate.close();
+        }
     }
 }
 
@@ -671,3 +675,7 @@ impl Drop for RunningServer {
         self.request_shutdown();
     }
 }
+
+#[cfg(test)]
+#[path = "tests/connections.rs"]
+mod connection_tests;
