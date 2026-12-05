@@ -2193,6 +2193,7 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
         "malformed-restarting",
         "canonical-missing",
         "canonical-vanished",
+        "canonical-id-drift",
         "canonical-renamed",
     ] {
         let fake = stale_rollback_fixture();
@@ -2229,6 +2230,19 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
                     .lock()
                     .expect("status sequences")
                     .insert("/containers/normal-id/json".into(), [200, 200, 404].into());
+            }
+            "canonical-id-drift" => {
+                // The initial inventory and prune preflight both see the
+                // expected container. Only the final inspect returns a
+                // different ID, while keeping the expected canonical name.
+                fake.reinspection_override_at
+                    .lock()
+                    .expect("override index")
+                    .insert("normal-id".into(), 3);
+                fake.reinspection_overrides
+                    .lock()
+                    .expect("reinspection overrides")
+                    .insert("normal-id".into(), json!({"Id":"other-id", "Name":"/app"}));
             }
             "canonical-renamed" => {
                 fake.reinspection_overrides
@@ -2270,6 +2284,15 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
                     .any(|message| message.contains("Skipping prune")),
                 "prune must hold on {drift}"
             );
+            if drift == "canonical-id-drift" {
+                assert_eq!(
+                    fake.inspection_counts.lock().expect("inspection counts")["normal-id"],
+                    3
+                );
+                assert!(report.messages.iter().any(|message| {
+                    message.contains("canonical counterpart for rollback-id could not be inspected")
+                }));
+            }
         }
         assert!(
             requests(&fake).iter().all(|request| {
