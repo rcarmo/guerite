@@ -1,8 +1,11 @@
+use std::error::Error as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use guerite_create_config::{CreateConfig, CreateConfigError, MountVisibility, preflight_mounts};
+use guerite_create_config::{
+    CreateConfig, CreateConfigError, EndpointBuildError, MountVisibility, preflight_mounts,
+};
 use serde_json::{Value, json};
 
 fn manifest_directory() -> PathBuf {
@@ -537,16 +540,21 @@ fn endpoint_api_requirements_are_explicit() {
         "Config": {},
         "NetworkSettings": {"Networks": {"net": {"MacAddress": "02:00:00:00:00:01"}}}
     });
-    assert!(matches!(
-        CreateConfig::default().api_version("1.24").build(
-            &attrs,
-            "img",
-            "name",
-            |_| MountVisibility::Unknown,
-        ),
-        Err(CreateConfigError::Endpoint { source, .. })
-            if source == guerite_create_config::EndpointBuildError::ApiTooOld { required: "1.25" }
-    ));
+    let error = CreateConfig::default()
+        .api_version("1.24")
+        .build(&attrs, "img", "name", |_| MountVisibility::Unknown)
+        .expect_err("endpoint MAC requires Docker API 1.25");
+    assert!(matches!(&error, CreateConfigError::Endpoint { network, .. } if network == "net"));
+    assert_eq!(
+        error.to_string(),
+        "network net: Docker API 1.25 or newer is required"
+    );
+    assert_eq!(
+        error
+            .source()
+            .and_then(|cause| cause.downcast_ref::<EndpointBuildError>()),
+        Some(&EndpointBuildError::ApiTooOld { required: "1.25" }),
+    );
     assert!(matches!(
         CreateConfig::default().api_version("1.24").build(
             &json!({"Config": {"Healthcheck": {"StartPeriod": 2}}}),

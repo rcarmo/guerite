@@ -58,26 +58,3 @@ pub enum LifecycleAdapterError {
     #[error("lifecycle HostConfig must be an object or null, not {actual}")]
     HostConfigMustBeObject { actual: &'static str },
 }
-
-#[cfg(test)]
-mod tests {
-    use std::error::Error as _;
-
-    use super::*;
-
-    #[test]
-    fn endpoint_error_preserves_context_and_cause_for_operators() {
-        let error = CreateConfigError::Endpoint {
-            network: "fixture-net".into(),
-            source: EndpointBuildError::ApiTooOld { required: "1.25" },
-        };
-        assert_eq!(
-            error.to_string(),
-            "network fixture-net: Docker API 1.25 or newer is required"
-        );
-        assert_eq!(
-            error.source().unwrap().downcast_ref::<EndpointBuildError>(),
-            Some(&EndpointBuildError::ApiTooOld { required: "1.25" })
-        );
-    }
-}
