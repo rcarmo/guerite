@@ -55,6 +55,30 @@ impl Scanner for ExpectedPollScanner {
     }
 }
 
+#[tokio::test]
+async fn default_expected_tick_does_not_scan_or_mark_a_mutation() {
+    struct DefaultTickScanner;
+
+    #[async_trait::async_trait]
+    impl Scanner for DefaultTickScanner {
+        async fn scan(&self, _: ScanRequest) -> Result<ScanReport, RuntimeError> {
+            panic!("a default expected tick must not initiate a scan");
+        }
+    }
+
+    let mutation_journaled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let request = ScanRequest {
+        reason: TriggerReason::Schedule,
+        clock: guerite_schedule::Clock::new(0, "UTC"),
+        cancellation: tokio_util::sync::CancellationToken::new(),
+        mutation_journaled: Arc::clone(&mutation_journaled),
+    };
+    Scanner::expected_tick(&DefaultTickScanner, request)
+        .await
+        .expect("an unimplemented expected tick succeeds as a no-op");
+    assert!(!mutation_journaled.load(Ordering::Acquire));
+}
+
 async fn wait_for_count(counter: &AtomicUsize, changed: &Notify, expected: usize) {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
