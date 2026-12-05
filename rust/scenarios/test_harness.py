@@ -208,6 +208,17 @@ class FakeEngineProtocolTests(unittest.TestCase):
                 {"app-0001", "plain-0001"},
             )
 
+    def test_duplicate_query_keys_are_not_normalized_away(self) -> None:
+        with FakeEngine(base_spec(), self.socket_path) as engine:
+            status, _, payload = self.request(
+                "GET", "/v1.45/containers/json?all=true&%61ll=false"
+            )
+            self.assertEqual(status, 400)
+            self.assertEqual(
+                json.loads(payload)["message"], "duplicate Docker query parameter"
+            )
+            self.assertTrue(engine.transcript.snapshot()["errors"])
+
     def test_restart_mutation_and_unexpected_mutation_are_fail_closed(self) -> None:
         spec = base_spec()
         spec["expected_mutations"] = ["restart:app-0001"]

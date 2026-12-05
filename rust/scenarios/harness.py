@@ -92,7 +92,9 @@ def _canonical_path(raw_path: str) -> tuple[str, dict[str, str]]:
         raise ValueError(f"unsupported Docker API version {version_match.group()[2:]}")
     path = VERSION_PREFIX.sub("", parsed.path) or "/"
     query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-    return path, {key: values[-1] for key, values in query.items()}
+    if any(len(values) != 1 for values in query.values()):
+        raise ValueError("duplicate Docker query parameter")
+    return path, {key: values[0] for key, values in query.items()}
 
 
 def _bool_query(query: dict[str, str], key: str, default: bool = False) -> bool:
