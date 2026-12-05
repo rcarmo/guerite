@@ -446,6 +446,18 @@ impl EffectsService {
             )))
             .await
             .map_err(|error| recovery_failure("inspect", &error.to_string(), error.kind()))?;
+        if response.status != 200 {
+            let kind = if response.status == 404 {
+                EngineFailureKind::NotFound
+            } else {
+                EngineFailureKind::Api
+            };
+            return Err(EngineFailure::new(
+                kind,
+                "inspect",
+                format!("unexpected response status {}", response.status),
+            ));
+        }
         if id.is_empty() || response.body.get("Id").and_then(Value::as_str) != Some(id) {
             return Err(EngineFailure::new(
                 EngineFailureKind::Api,
@@ -712,17 +724,53 @@ impl EffectsService {
                 id,
                 expected_name,
                 expected_image_id,
+                canonical_id,
                 ..
             } = operation
             else {
                 continue;
             };
-            let inspection = self
-                .inspect_value(id)
-                .await
-                .map_err(|error| error.message)?;
-            validate_prune_identity(&inspection, id, expected_name, expected_image_id.as_deref())
-                .map_err(|error| error.message)?;
+            self.verify_prune_removal(
+                id,
+                expected_name,
+                expected_image_id.as_deref(),
+                canonical_id,
+            )
+            .await
+            .map_err(|error| error.message)?;
+        }
+        Ok(())
+    }
+
+    async fn verify_prune_removal(
+        &self,
+        id: &str,
+        expected_name: &str,
+        expected_image_id: Option<&str>,
+        canonical_id: &str,
+    ) -> Result<(), EngineError> {
+        let inspection = self
+            .inspect_value(id)
+            .await
+            .map_err(|error| EngineError::recoverable(error.message))?;
+        validate_prune_identity(&inspection, id, expected_name, expected_image_id)?;
+
+        // The list can outlive the canonical container. Check the same ID
+        // under the canonical name before allowing removal of its rollback.
+        let base = guerite_state::strip_guerite_suffix(expected_name);
+        let canonical = self.inspect_value(canonical_id).await.map_err(|_| {
+            EngineError::recoverable(format!(
+                "canonical counterpart for {id} could not be inspected"
+            ))
+        })?;
+        let name = canonical
+            .get("Name")
+            .and_then(Value::as_str)
+            .map(|name| name.trim_start_matches('/'));
+        if name != Some(base.as_str()) {
+            return Err(EngineError::recoverable(format!(
+                "canonical counterpart for {id} no longer has name {base}"
+            )));
         }
         Ok(())
     }
@@ -956,18 +1004,16 @@ impl EffectsService {
                     id,
                     expected_name,
                     expected_image_id,
+                    canonical_id,
                     force,
                 } => {
-                    let inspection = self
-                        .inspect_value(id)
-                        .await
-                        .map_err(|error| EngineError::recoverable(error.message))?;
-                    validate_prune_identity(
-                        &inspection,
+                    self.verify_prune_removal(
                         id,
                         expected_name,
                         expected_image_id.as_deref(),
-                    )?;
+                        canonical_id,
+                    )
+                    .await?;
                     self.engine
                         .remove_container(id, false)
                         .await

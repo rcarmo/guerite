@@ -25,6 +25,7 @@ pub enum Operation {
         id: String,
         expected_name: String,
         expected_image_id: Option<String>,
+        canonical_id: String,
         force: bool,
     },
     Prune {
@@ -115,15 +116,29 @@ impl PruneEngine for RecordingEngine {
     }
 
     fn remove_container(&mut self, container_id: &str, _force: bool) -> Result<(), EngineFailure> {
-        let expected = self.containers.remove(container_id).ok_or_else(|| {
+        let expected = self.containers.get(container_id).ok_or_else(|| {
             EngineFailure::new(EngineFailureKind::NotFound, "remove", container_id)
         })?;
+        let base = guerite_state::strip_guerite_suffix(&expected.name);
+        let mut canonical = self
+            .containers
+            .values()
+            .filter(|value| value.id != container_id && value.name == base);
+        let (Some(production), None) = (canonical.next(), canonical.next()) else {
+            return Err(EngineFailure::new(
+                EngineFailureKind::Api,
+                "remove",
+                "rollback has no unique canonical counterpart",
+            ));
+        };
         self.operations.push(Operation::PruneRemove {
             id: container_id.into(),
-            expected_name: expected.name,
-            expected_image_id: expected.image_id,
+            expected_name: expected.name.clone(),
+            expected_image_id: expected.image_id.clone(),
+            canonical_id: production.id.clone(),
             force: false,
         });
+        self.containers.remove(container_id);
         Ok(())
     }
 

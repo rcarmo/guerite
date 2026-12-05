@@ -2122,8 +2122,7 @@ async fn destructive_stalled_recovery_is_blocked_and_state_is_restored() {
     );
 }
 
-#[tokio::test]
-async fn stale_rollback_removal_and_prune_are_transcribed() {
+fn stale_rollback_fixture() -> FakeMutation {
     let fake = FakeMutation::default();
     let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
     let normal = json!({
@@ -2150,6 +2149,12 @@ async fn stale_rollback_removal_and_prune_are_transcribed() {
             "Created": old, "Config": {"Labels": {}}, "State": {"Running": false, "Status": "exited"}
         }),
     );
+    fake
+}
+
+#[tokio::test]
+async fn stale_rollback_removal_and_prune_are_transcribed() {
+    let fake = stale_rollback_fixture();
     let temp = tempfile::tempdir().expect("temp");
     let service = service(&fake, store(&temp));
 
@@ -2186,14 +2191,12 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
         "paused",
         "restarting",
         "malformed-restarting",
+        "canonical-missing",
+        "canonical-vanished",
+        "canonical-renamed",
     ] {
-        let fake = FakeMutation::default();
-        let old = (chrono::Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
-        let mut inspection = json!({
-            "Id": "rollback-id", "Name": "/app-guerite-old-12345678", "Image": "sha256:old",
-            "Created": old, "Config": {"Labels": {}}, "State": {"Running": false, "Status": "exited"}
-        });
-        let stable = inspection.clone();
+        let fake = stale_rollback_fixture();
+        let mut inspection = fake.inspections.lock().expect("inspect")["rollback-id"].clone();
         match drift {
             "id" => inspection["Id"] = json!("replacement-id"),
             "name" => inspection["Name"] = json!("/different"),
@@ -2215,30 +2218,29 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
             "paused" => inspection["State"]["Paused"] = json!(true),
             "restarting" => inspection["State"]["Restarting"] = json!(true),
             "malformed-restarting" => inspection["State"]["Restarting"] = json!("true"),
+            "canonical-missing" => {
+                fake.statuses
+                    .lock()
+                    .expect("statuses")
+                    .insert("/containers/normal-id/json".into(), 404);
+            }
+            "canonical-vanished" => {
+                fake.status_sequences
+                    .lock()
+                    .expect("status sequences")
+                    .insert("/containers/normal-id/json".into(), [200, 200, 404].into());
+            }
+            "canonical-renamed" => {
+                fake.reinspection_overrides
+                    .lock()
+                    .expect("reinspection overrides")
+                    .insert(
+                        "normal-id".into(),
+                        json!({"Id":"normal-id", "Name":"/other"}),
+                    );
+            }
             _ => unreachable!(),
         }
-        *fake.list.lock().expect("list") = vec![
-            json!({
-                "Id": "normal-id", "Names": ["/app"], "ImageID": "sha256:normal",
-                "State": "running", "Created": 1, "Labels": {}
-            }),
-            json!({
-                "Id": "rollback-id", "Names": ["/app-guerite-old-12345678"], "ImageID": "sha256:old",
-                "State": "exited", "Created": 1, "Labels": {}
-            }),
-        ];
-        fake.inspections.lock().expect("inspect").insert(
-            "normal-id".into(),
-            json!({
-                "Id": "normal-id", "Name": "/app", "Image": "sha256:normal",
-                "Created": "2025-01-01T00:00:00Z", "Config": {"Labels": {}},
-                "State": {"Running": true}
-            }),
-        );
-        fake.inspections
-            .lock()
-            .expect("inspect")
-            .insert("rollback-id".into(), stable);
         fake.reinspection_overrides
             .lock()
             .expect("reinspection overrides")
@@ -2253,17 +2255,22 @@ async fn prune_reinspection_refuses_identity_drift_and_unproven_stopped_state() 
             EffectsService::from_transport(Arc::new(fake.clone()), "1.47", settings, store)
                 .expect("service");
 
-        let report = service
+        let result = service
             .prune(PruneRequest { notify: true }, &mut MonitorState::default())
-            .await
-            .expect("changed candidate skips prune without aborting scan");
-        assert!(
-            report
-                .messages
-                .iter()
-                .any(|message| message.contains("Skipping prune")),
-            "prune must hold on {drift}"
-        );
+            .await;
+        if drift == "canonical-missing" {
+            let error = result.expect_err("an incomplete inventory must prevent prune");
+            assert!(error.recoverable);
+        } else {
+            let report = result.expect("changed inventory skips prune without aborting scan");
+            assert!(
+                report
+                    .messages
+                    .iter()
+                    .any(|message| message.contains("Skipping prune")),
+                "prune must hold on {drift}"
+            );
+        }
         assert!(
             requests(&fake).iter().all(|request| {
                 request.method != http::Method::DELETE && request.path != "/images/prune"
