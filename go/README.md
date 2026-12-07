@@ -1,6 +1,6 @@
 # Guerite Go port
 
-The Go port covers the in-memory restart policy, recovery identity, and state-file paths. It has no executable, Docker client, state-file writer, or release integration. It does not replace the Python or Rust implementations.
+The Go port covers restart policy, recovery identity, and Python-compatible state persistence. It has no executable, Docker client, or release integration. It does not replace the Python or Rust implementations.
 
 ## Behaviour and structure
 
@@ -19,7 +19,9 @@ The shared policy timelines call the real Python helpers with synthetic state an
 
 - Recovery names retain Python's extended/legacy format order, greedy base name, nested suffix stripping and decimal values. Go applies the default 4,300-digit Python conversion limit and does not truncate valid integers to machine words.
 - An unsuccessful stalled-recovery inspect keeps the journal's fallback name verbatim. A successful inspect with an empty name strips recovery suffixes from that fallback. Manual reconciliation requires image evidence and does not clear an ambiguous failed upgrade. The Python oracle invokes both real recovery functions with fake inspect and mutation boundaries.
-- The three paths use Python's global `.json` replacement, including in directory names. Go rejects empty or lexically aliased paths before any future store operation. The store must still check symlink/hard-link identity before writing. There is no Python expected-container journal; the Rust-only journal is outside this baseline.
+- The three paths use Python's global `.json` replacement, including in directory names. The store refuses lexical aliases, resolved-parent aliases, hard-link aliases, and symlink leaves before touching state. Use one controller with exclusive ownership of the state directory.
+- The store reads Python health deadlines, known-container sets, and upgrade journals. It returns valid data alongside diagnostics for rejected entries, following the Rust checks for malformed types or timezone-naive timestamps. It does not implement the Rust-only expected-container journal.
+- Health and upgrade journal updates can be written separately before later effects. Each Linux write uses a private temporary file, file sync, same-directory rename, and directory sync. The files are replaced individually, not as one transaction. Go and Python can both read the files written by the other. The ordinary flush keeps an absent empty health file absent.
 
 ## Run the checks
 
@@ -39,6 +41,6 @@ The parity target never connects to Docker or reads deployment state. It runs bo
 
 ## Next slices
 
-1. Port the three Python state-file schemas and safe reads/writes; then match the Python configuration and scheduling rules.
+1. Match the Python configuration and scheduling rules.
 2. Port scan orchestration and the Docker and notification adapters. Match the Python order of reads and effects, including reinspection before deletion. Replay the existing [fault scenarios](../rust/scenarios/README.md).
 3. Port the HTTP and CLI surfaces and run the preserved 46 HTTP replays, full source suites and isolated recovery/rollback scenarios. Deployment remains separate.

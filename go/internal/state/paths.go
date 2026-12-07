@@ -1,7 +1,10 @@
 package state
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -37,6 +40,62 @@ func (p StatePaths) ValidateDistinct() error {
 				return fmt.Errorf("state file paths alias: %q and %q", other, path)
 			}
 		}
+	}
+	return nil
+}
+
+func (p StatePaths) validateFiles() error {
+	if err := p.ValidateDistinct(); err != nil {
+		return err
+	}
+	paths := [...]string{p.HealthBackoff, p.KnownContainers, p.Upgrades}
+	var resolved [len(paths)]string
+	var files [len(paths)]fs.FileInfo
+	for i, path := range paths {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return fmt.Errorf("resolve state path %q: %w", path, err)
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(absolute))
+		switch {
+		case err == nil:
+			resolved[i] = filepath.Join(parent, filepath.Base(absolute))
+		case errors.Is(err, fs.ErrNotExist):
+			resolved[i] = absolute
+		default:
+			return fmt.Errorf("inspect state directory %q: %w", path, err)
+		}
+		info, err := os.Lstat(path)
+		switch {
+		case err == nil:
+			if info.Mode()&fs.ModeSymlink != 0 {
+				return fmt.Errorf("state path %q is a symbolic link", path)
+			}
+			files[i] = info
+		case !errors.Is(err, fs.ErrNotExist):
+			return fmt.Errorf("inspect state file %q: %w", path, err)
+		}
+		for j, other := range paths[:i] {
+			if resolved[i] == resolved[j] || (files[i] != nil && files[j] != nil && os.SameFile(files[i], files[j])) {
+				return fmt.Errorf("state file paths alias: %q and %q", other, path)
+			}
+		}
+	}
+	return nil
+}
+
+// Never read or replace special files. Keep this check per file so unrelated
+// valid siblings can still be read or saved.
+func regularOrMissing(path string) error {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("state path %q is not a regular file", path)
 	}
 	return nil
 }

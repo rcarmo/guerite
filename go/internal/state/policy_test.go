@@ -104,13 +104,13 @@ func TestPolicyCases(t *testing.T) {
 	}
 }
 
-func runPythonOracle(t *testing.T, script, fixture string) []byte {
+func runPythonOracle(t *testing.T, script string, args ...string) []byte {
 	t.Helper()
 	python := os.Getenv("GUERITE_PYTHON")
 	if python == "" {
 		t.Skip("run make parity PYTHON=/path/to/python with the Python package dependencies installed")
 	}
-	cmd := exec.CommandContext(t.Context(), python, "-B", script, fixture)
+	cmd := exec.CommandContext(t.Context(), python, append([]string{"-B", script}, args...)...)
 	result, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
