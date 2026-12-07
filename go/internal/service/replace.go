@@ -62,31 +62,55 @@ func (m *Monitor) track(id string, upgrade state.UpgradeState) error {
 
 func endpoint(o docker.Object) docker.Object {
 	out := docker.Object{}
-	for _, key := range []string{"Aliases", "DriverOpts", "MacAddress"} {
-		if v := o[key]; v != nil {
-			out[key] = v
-		}
+	if aliases := o.Strings("Aliases"); len(aliases) > 0 {
+		out["Aliases"] = aliases
+	}
+	if opts := o.Object("DriverOpts"); len(opts) > 0 {
+		out["DriverOpts"] = opts
+	}
+	if mac := o.String("MacAddress"); mac != "" {
+		out["MacAddress"] = mac
 	}
 	ipam := docker.Object{}
-	for _, key := range []string{"IPv4Address", "IPv6Address", "LinkLocalIPs"} {
-		if v := o.Object("IPAMConfig")[key]; v != nil {
-			ipam[key] = v
+	for _, key := range []string{"IPv4Address", "IPv6Address"} {
+		if value := o.Object("IPAMConfig").String(key); value != "" {
+			ipam[key] = value
 		}
+	}
+	if ips := o.Object("IPAMConfig")["LinkLocalIPs"]; ips != nil {
+		ipam["LinkLocalIPs"] = ips
 	}
 	if len(ipam) > 0 {
 		out["IPAMConfig"] = ipam
 	}
-	if links := o.Strings("Links"); len(links) > 0 {
-		out["Links"] = links
+	links := map[string]string{}
+	for name, alias := range o.Object("Links") {
+		if value, ok := alias.(string); ok {
+			links[name] = value
+		}
+	}
+	for _, link := range o.Strings("Links") {
+		name, alias, found := strings.Cut(link, ":")
+		if !found {
+			alias = name
+		}
+		links[name] = alias
+	}
+	if len(links) > 0 {
+		items := make([]string, 0, len(links))
+		for _, name := range keys(links) {
+			items = append(items, name+":"+links[name])
+		}
+		out["Links"] = items
 	}
 	return out
 }
 
-func createBody(c docker.Container, ref string, networks docker.Object) docker.Object {
+func createBody(c docker.Container, ref string, networks docker.Object) (docker.Object, error) {
 	body := docker.Object{"Image": ref}
 	cfg := c.Data.Object("Config")
 	body["AttachStdout"], body["AttachStderr"] = true, true
-	body["NetworkDisabled"] = false
+	body["NetworkDisabled"], body["Tty"], body["OpenStdin"] = false, false, false
 	body["StdinOnce"], body["AttachStdin"] = cfg.Bool("OpenStdin"), cfg.Bool("OpenStdin")
 	for _, key := range []string{"Cmd", "Domainname", "Entrypoint", "Env", "Healthcheck", "Hostname", "Labels", "MacAddress", "NetworkDisabled", "ExposedPorts", "Shell", "OpenStdin", "StopSignal", "StopTimeout", "Tty", "User", "Volumes", "WorkingDir"} {
 		if v := cfg[key]; v != nil {
@@ -96,8 +120,25 @@ func createBody(c docker.Container, ref string, networks docker.Object) docker.O
 	if len(cfg.Strings("Env")) == 0 {
 		delete(body, "Env")
 	}
-	if host := c.Data.Object("HostConfig"); host != nil {
+	host, err := preserveVolumes(c.Data)
+	if err != nil {
+		return nil, err
+	}
+	if host != nil {
 		body["HostConfig"] = host
+		if runtime := host["Runtime"]; runtime != nil {
+			body["Runtime"] = runtime
+		}
+	}
+	if ports := docker.AsObject(body["ExposedPorts"]); ports != nil {
+		qualified := docker.Object{}
+		for key := range ports {
+			if !strings.Contains(key, "/") {
+				key += "/tcp"
+			}
+			qualified[key] = docker.Object{}
+		}
+		body["ExposedPorts"] = qualified
 	}
 	if len(networks) > 0 {
 		values := docker.Object{}
@@ -106,7 +147,7 @@ func createBody(c docker.Container, ref string, networks docker.Object) docker.O
 		}
 		body["NetworkingConfig"] = docker.Object{"EndpointsConfig": values}
 	}
-	return body
+	return body, nil
 }
 
 func short8(id string) string { return id[:min(8, len(id))] }
@@ -120,9 +161,29 @@ func (m *Monitor) prove(ctx context.Context, id, name string) (docker.Container,
 	}
 	return live, nil
 }
-func (m *Monitor) removeProven(ctx context.Context, id, name string, force bool) error {
-	if _, err := m.prove(ctx, id, name); err != nil {
+func (m *Monitor) proveImage(ctx context.Context, id, name, image string) (docker.Container, error) {
+	live, err := m.prove(ctx, id, name)
+	if err != nil {
+		return docker.Container{}, err
+	}
+	if image == "" || live.ImageID != image {
+		return docker.Container{}, fmt.Errorf("container %s no longer has the expected image", state.ShortContainerID(id))
+	}
+	return live, nil
+}
+
+func runningMatches(c docker.Container, want bool) bool {
+	running, known := c.Data.Object("State")["Running"].(bool)
+	return known && running == want
+}
+
+func (m *Monitor) removeProven(ctx context.Context, id, name, image string, force bool) error {
+	live, err := m.proveImage(ctx, id, name, image)
+	if err != nil {
 		return err
+	}
+	if !force && !runningMatches(live, false) {
+		return errors.New("old container is not proven stopped")
 	}
 	return m.docker.Remove(ctx, id, force)
 }
@@ -132,7 +193,17 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 	if name == "" || c.ID == "" {
 		return false
 	}
+	networks := c.Data.Object("NetworkSettings").Object("Networks")
+	body, planErr := createBody(c, ref, networks)
+	if planErr != nil {
+		m.failure(c, name, action, planErr, notify, log)
+		return false
+	}
 	oldName, newName := name+"-guerite-old-"+short8(c.ID), name+"-guerite-new-"+short8(c.ID)
+	expectedImage := target
+	if expectedImage == "" {
+		expectedImage = c.ImageID
+	}
 	journal := action == "update" && target != ""
 	var record state.UpgradeState
 	if journal {
@@ -157,24 +228,34 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 			m.updateLog(log, notify, "Volume driver %s for %s at %s", driver, c.Name, mount.String("Destination"))
 		}
 	}
-	var oldRenamed, promoted bool
+	var oldRenamed, promoted, unprovenReplacement bool
 	var newID string
 	var healthFailed bool
+	verifyStoppedReplacement := func() error {
+		item, err := m.proveImage(ctx, newID, newName, expectedImage)
+		if err != nil || !runningMatches(item, false) {
+			unprovenReplacement = true
+			return errors.New("replacement identity, image or stopped state could not be verified before start")
+		}
+		return nil
+	}
 	operation := func() error {
 		m.hook(ctx, c, m.settings.PreUpdateLabel, "pre-update", m.settings.PreUpdateTimeoutLabel, log)
 		if err := m.docker.Rename(ctx, c.ID, oldName); err != nil {
 			return err
 		}
 		oldRenamed = true
-		networks := c.Data.Object("NetworkSettings").Object("Networks")
 		var err error
-		newID, err = m.docker.Create(ctx, newName, createBody(c, ref, networks))
+		newID, err = m.docker.Create(ctx, newName, body)
 		if err != nil {
 			return err
 		}
 		if newID == c.ID {
 			newID = ""
 			return errors.New("Docker returned the old container ID for a replacement")
+		}
+		if err := verifyStoppedReplacement(); err != nil {
+			return err
 		}
 		if notify {
 			image := m.image(ctx, c).String("Id")
@@ -191,6 +272,9 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 		if err := m.attachNetworks(ctx, newID, networks); err != nil {
 			return err
 		}
+		if err := verifyStoppedReplacement(); err != nil {
+			return err
+		}
 		if err := m.docker.Start(ctx, newID); err != nil {
 			return err
 		}
@@ -201,21 +285,21 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 				return fmt.Errorf("new container unhealthy after recreate (status=%s)", status)
 			}
 		}
+		ready, err := m.proveImage(ctx, newID, newName, expectedImage)
+		if err != nil || !runningMatches(ready, true) {
+			return errors.New("replacement was not proven running before promotion")
+		}
 		if err := m.docker.Rename(ctx, newID, name); err != nil {
 			return err
 		}
 		promoted = true
 		live, err := m.docker.Inspect(ctx, name)
-		expectedImage := target
-		if expectedImage == "" {
-			expectedImage = c.ImageID
-		}
-		if err != nil || live.ID != newID || live.Name != name || !live.Running() || expectedImage != "" && live.ImageID != expectedImage {
+		if err != nil || live.ID != newID || live.Name != name || !runningMatches(live, true) || live.ImageID != expectedImage {
 			return errors.New("replacement identity, image or running state could not be verified")
 		}
 		m.created[newID] = true
 		m.updateLog(log, notify, "Created container %s (%s)", name, ref)
-		if err := m.removeProven(ctx, c.ID, oldName, false); err != nil {
+		if err := m.removeProven(ctx, c.ID, oldName, c.ImageID, false); err != nil {
 			slog.Warn("Keeping old container for later recovery", "name", oldName, "error", err)
 		}
 		m.policy.ClearRestartFailure(c.ID, name)
@@ -227,7 +311,11 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 	if err := operation(); err != nil {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer cancel()
-		ok := m.rollback(cleanup, c.ID, name, oldName, newID, newName, oldRenamed, promoted)
+		cleanupID := newID
+		if unprovenReplacement {
+			cleanupID = ""
+		}
+		ok := m.rollback(cleanup, c, name, oldName, cleanupID, newName, expectedImage, oldRenamed, promoted) && !unprovenReplacement
 		if ok {
 			detail := "recreate failed: " + err.Error()
 			if healthFailed {
@@ -283,25 +371,26 @@ func (m *Monitor) waitHealthy(ctx context.Context, id, name string) (string, boo
 	return status, false
 }
 
-func (m *Monitor) rollback(ctx context.Context, oldID, name, oldName, newID, newName string, oldRenamed, promoted bool) bool {
+func (m *Monitor) rollback(ctx context.Context, old docker.Container, name, oldName, newID, newName, image string, oldRenamed, promoted bool) bool {
+	oldID := old.ID
 	ok := true
 	if newID != "" {
 		expected := newName
 		if promoted {
 			expected = name
-			if _, err := m.prove(ctx, newID, name); err == nil && m.docker.Rename(ctx, newID, newName) == nil {
+			if _, err := m.proveImage(ctx, newID, name, image); err == nil && m.docker.Rename(ctx, newID, newName) == nil {
 				expected = newName
 			}
 		}
-		if err := m.removeProven(ctx, newID, expected, true); err != nil && !docker.NotFound(err) {
+		if err := m.removeProven(ctx, newID, expected, image, true); err != nil && !docker.NotFound(err) {
 			failed := name + "-guerite-failed-" + short8(newID)
-			if _, err := m.prove(ctx, newID, expected); err != nil || m.docker.Rename(ctx, newID, failed) != nil || m.removeProven(ctx, newID, failed, true) != nil {
+			if _, err := m.proveImage(ctx, newID, expected, image); err != nil || m.docker.Rename(ctx, newID, failed) != nil || m.removeProven(ctx, newID, failed, image, true) != nil {
 				ok = false
 			}
 		}
 	}
 	if oldRenamed {
-		if _, err := m.prove(ctx, oldID, oldName); err != nil || m.docker.Rename(ctx, oldID, name) != nil {
+		if _, err := m.proveImage(ctx, oldID, oldName, old.ImageID); err != nil || m.docker.Rename(ctx, oldID, name) != nil {
 			return false
 		}
 		if err := m.docker.Start(ctx, oldID); err != nil {

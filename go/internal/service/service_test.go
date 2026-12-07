@@ -161,8 +161,8 @@ func TestPruneRechecksLiveIdentities(t *testing.T) {
 }
 
 func TestUpgradePersistsBeforeEffectsAndVerifiesReplacement(t *testing.T) {
-	for _, wrong := range []bool{false, true} {
-		t.Run(fmt.Sprintf("wrong-canonical-id=%t", wrong), func(t *testing.T) {
+	for _, fault := range []string{"none", "wrong-canonical-id", "stop-fails", "unhealthy"} {
+		t.Run(fault, func(t *testing.T) {
 			s := fixtureSettings(t)
 			s.HealthCheckTimeoutSeconds = 3
 			const oldID = "old-0001"
@@ -195,6 +195,11 @@ func TestUpgradePersistsBeforeEffectsAndVerifiesReplacement(t *testing.T) {
 					newName = r.URL.Query().Get("name")
 					reply = docker.Object{"Id": newID}
 				case "POST /containers/old-0001/stop":
+					if fault == "stop-fails" {
+						w.WriteHeader(500)
+						fmt.Fprint(w, `{"message":"injected stop failure"}`)
+						return
+					}
 					oldRunning = false
 				case "POST /containers/old-0001/start":
 					oldRunning = true
@@ -204,22 +209,26 @@ func TestUpgradePersistsBeforeEffectsAndVerifiesReplacement(t *testing.T) {
 					newName = r.URL.Query().Get("name")
 				case "GET /containers/app/json":
 					id := newID
-					if wrong {
+					if fault == "wrong-canonical-id" {
 						id = "unrelated"
 					}
 					reply = inspectJSON(id, newName, "sha256:target", newRunning, nil)
 				case "GET /containers/new-0001/json":
 					c := inspectJSON(newID, newName, "sha256:target", newRunning, nil)
-					c.Object("State")["Health"] = docker.Object{"Status": "healthy"}
+					health := "healthy"
+					if fault == "unhealthy" {
+						health = "unhealthy"
+					}
+					c.Object("State")["Health"] = docker.Object{"Status": health}
 					reply = c
 				case "GET /containers/old-0001/json":
 					reply = inspectJSON(oldID, oldName, "sha256:old", oldRunning, nil)
 				case "DELETE /containers/old-0001":
-					if wrong {
+					if fault != "none" {
 						t.Error("removed old container without proven replacement")
 					}
 				case "DELETE /containers/new-0001":
-					if !wrong {
+					if fault == "none" {
 						t.Error("removed successful replacement")
 					}
 					newName = ""
@@ -241,17 +250,26 @@ func TestUpgradePersistsBeforeEffectsAndVerifiesReplacement(t *testing.T) {
 			ok := m.replace(t.Context(), docker.Container{ID: oldID, Name: "app", ImageID: "sha256:old", Data: data}, "test.invalid/repo:stable", "sha256:target", "update", false, &log)
 			mu.Lock()
 			defer mu.Unlock()
-			prefix := []string{"GET /images/old/json", "POST /containers/old-0001/rename", "POST /containers/create", "POST /containers/old-0001/stop", "POST /containers/new-0001/start", "GET /containers/new-0001/json", "POST /containers/new-0001/rename", "GET /containers/app/json"}
+			prefix := []string{"GET /images/old/json", "POST /containers/old-0001/rename", "POST /containers/create", "GET /containers/new-0001/json", "POST /containers/old-0001/stop", "GET /containers/new-0001/json", "POST /containers/new-0001/start", "GET /containers/new-0001/json", "GET /containers/new-0001/json", "POST /containers/new-0001/rename", "GET /containers/app/json"}
 			want := append(prefix, "GET /containers/old-0001/json", "DELETE /containers/old-0001")
 			status := "completed"
-			if wrong {
+			if fault != "none" {
 				status = "failed"
-				want = append(prefix, "GET /containers/new-0001/json", "POST /containers/new-0001/rename", "GET /containers/new-0001/json", "DELETE /containers/new-0001", "GET /containers/old-0001/json", "POST /containers/old-0001/rename", "POST /containers/old-0001/start")
+				var rollback []string
+				switch fault {
+				case "wrong-canonical-id":
+					rollback = append(prefix, "GET /containers/new-0001/json", "POST /containers/new-0001/rename")
+				case "stop-fails":
+					rollback = append([]string(nil), prefix[:5]...)
+				case "unhealthy":
+					rollback = append([]string(nil), prefix[:8]...)
+				}
+				want = append(rollback, "GET /containers/new-0001/json", "DELETE /containers/new-0001", "GET /containers/old-0001/json", "POST /containers/old-0001/rename", "POST /containers/old-0001/start")
 				if oldName != "app" || !oldRunning || newName != "" {
 					t.Fatal("rollback failed to restore old instance")
 				}
 			}
-			if ok == wrong || !reflect.DeepEqual(ops, want) {
+			if ok != (fault == "none") || !reflect.DeepEqual(ops, want) {
 				t.Fatalf("ok=%v operations=%q; want %q", ok, ops, want)
 			}
 			snapshot, err := m.store.Load()

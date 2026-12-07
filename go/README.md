@@ -41,6 +41,7 @@ The shared policy timelines call the real Python helpers with synthetic state an
 ### Fail-closed differences
 
 - An upgrade needs a durable journal before renaming the original. A stopped replacement does not take the production name until it has passed the configured health check; the monitor re-inspects the promoted name, running state and available target image ID before deleting the original. If stopping the original fails, replacement rolls back.
+- Before replacing a container, Go proves the temporary container ID, name, image and stopped state. It preserves inspected volume sources and holds pruning while a journal still tracks an unresolved upgrade.
 - Rollback, stalled recovery and stale-container pruning require live identity checks. An ambiguous temporary name, changed image or missing canonical identity can preserve an old container that Python would have removed. Ordinary scheduled actions skip recovery names. `GUERITE_DRY_RUN` suppresses hooks, recovery and pruning as well as workload restarts; it can still pull an image unless no-pull is set. Lifecycle hooks poll a detached exec for its exit code under the configured deadline; a timeout stops polling and does not kill the remote process.
 - Go uses absolute instants to time waits across offset changes. For independent services in a Compose group it uses a stable name order. Python's order for independent names can vary with its hash seed.
 - The synthetic Engine verifies request order and state changes without access to a real Docker daemon. Real Docker lifecycle, networks and private registries have not been qualified for release.
@@ -48,6 +49,7 @@ The shared policy timelines call the real Python helpers with synthetic state an
 ## Run the checks
 
 Use Go 1.24 or newer. From the repository root:
+nSee [test contracts and remaining gaps](VALIDATION.md) for the Python/Rust crosswalk, execution coverage and mutation commands.
 
 ```sh
 make -C go check
@@ -56,7 +58,7 @@ make -C go parity PYTHON=/path/to/venv/bin/python
 make -C go scenarios PYTHON=/path/to/venv/bin/python RECEIPTS=/tmp/guerite-scenarios
 ```
 
-The Python interpreter needs the dependencies in [`pyproject.toml`](../pyproject.toml). The scheduler compares 59 recorded Rust fixtures with both Go and Python. The four [Docker scenarios](../rust/scenarios/README.md) check both executables against isolated fake Engines and notification sinks. Go's rollback scenario expects two additional ID inspections; requests, outcomes and persisted state use the same expectations.
+The Python interpreter needs the dependencies in [`pyproject.toml`](../pyproject.toml). The scheduler compares 59 recorded Rust fixtures with both Go and Python. The four [Docker scenarios](../rust/scenarios/README.md) check both executables against isolated fake Engines and notification sinks. Go’s rollback scenario expects two additional inspected IDs; requests, outcomes and persisted state retain the same assertions.
 
 Run the 46 preserved HTTP cases from a clean committed checkout with `rust-anything` installed:
 

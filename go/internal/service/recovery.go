@@ -173,10 +173,8 @@ func (m *Monitor) checkManual(ctx context.Context, log *[]string) {
 		slog.Warn(message)
 		m.updateLog(log, m.wants("restart"), "%s", message)
 		m.warned[id] = true
-		// Network errors do not establish that the tracked container is gone.
-		if _, err := m.docker.Inspect(ctx, id); docker.NotFound(err) {
-			delete(m.upgrades, id)
-		}
+		// Absence of the old container is not proof the upgrade is safe to
+		// forget. Keep image protection until reconcile sees a replacement.
 	}
 }
 
@@ -194,9 +192,16 @@ func (m *Monitor) reconcile(ctx context.Context, known map[string]docker.Contain
 			if !docker.NotFound(err) {
 				continue
 			}
-			c = known[record.BaseName]
+			current := known[record.BaseName]
+			if current.ID == "" || current.Name == "" || current.Name != record.BaseName {
+				continue
+			}
+			c, err = m.docker.Inspect(ctx, record.BaseName)
+			if err != nil || c.ID != current.ID || c.Name != current.Name || !c.Running() {
+				continue
+			}
 		}
-		if c.ID == "" {
+		if c.ID == "" || c.Name == "" || base(c) != c.Name {
 			continue
 		}
 		if record.BaseName == "" {
@@ -222,6 +227,16 @@ func (m *Monitor) pruneImages(ctx context.Context, log *[]string) {
 		return
 	}
 	notify := m.wants("prune")
+	// The daemon prunes globally and cannot exclude an image named only in
+	// our journal. Hold while an upgrade may still need either image.
+	for _, id := range keys(m.upgrades) {
+		record := m.upgrades[id]
+		if record.Status == "failed" || record.Status == "in-progress" {
+			name := state.ResolveManualRecoveryBase(id, record.BaseName, "")
+			m.updateLog(log, notify, "Skipping prune while unresolved upgrade for %s may need its images", name)
+			return
+		}
+	}
 	rows, err := m.docker.List(ctx, true, "")
 	if err != nil {
 		m.updateLog(log, notify, "Skipping prune; could not list containers: %v", err)
@@ -245,7 +260,8 @@ func (m *Monitor) pruneImages(ctx context.Context, log *[]string) {
 				// Confirm live temp and canonical identities just before removal.
 				temp, tempErr := m.prove(ctx, c.ID, c.Name)
 				current, currentErr := m.docker.Inspect(ctx, p.BaseName)
-				if tempErr == nil && temp.ImageID != "" && temp.ImageID == c.ImageID && currentErr == nil && current.ID == canonical.ID && current.Name == p.BaseName && current.Running() && m.docker.Remove(ctx, c.ID, true) == nil {
+				_, tempStateKnown := temp.Data.Object("State")["Running"].(bool)
+				if tempErr == nil && tempStateKnown && temp.ImageID != "" && temp.ImageID == c.ImageID && currentErr == nil && current.ID == canonical.ID && current.Name == p.BaseName && current.Running() && m.docker.Remove(ctx, c.ID, true) == nil {
 					running := ""
 					if temp.Running() {
 						running = "running "
