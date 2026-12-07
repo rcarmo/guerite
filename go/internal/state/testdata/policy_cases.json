@@ -1,0 +1,85 @@
+[
+  {
+    "name": "health uses ID and allows the exact deadline",
+    "steps": [
+      {"op":"health", "id":"old", "want":true},
+      {"op":"defer_health", "id":"old", "at":30},
+      {"op":"health", "id":"old", "at":29, "want":false},
+      {"op":"health", "id":"new", "at":29, "want":true},
+      {"op":"health", "id":"old", "at":30, "want":true}
+    ]
+  },
+  {
+    "name": "in-flight takes precedence and clearing it preserves cooldown",
+    "steps": [
+      {"op":"action", "base":"web", "seconds":20, "want":true},
+      {"op":"mark", "base":"web", "at":100},
+      {"op":"action", "base":"web", "at":150, "seconds":20, "want":false},
+      {"op":"action", "base":"other", "at":101, "seconds":20, "want":true},
+      {"op":"clear", "base":"web"},
+      {"op":"action", "base":"web", "at":119, "seconds":20, "want":false},
+      {"op":"action", "base":"web", "at":120, "seconds":20, "want":true},
+      {"op":"action", "base":"web", "at":99, "seconds":0, "want":false},
+      {"op":"action", "base":"web", "at":99, "seconds":-1, "want":true},
+      {"op":"action", "base":"web", "at":15768000100, "seconds":15768000000, "want":true}
+    ]
+  },
+  {
+    "name": "restart uses the later ID or logical-name deadline",
+    "steps": [
+      {"op":"restart", "id":"id-a", "base":"web", "want":true},
+      {"op":"failure", "id":"id-a", "base":"web", "seconds":10, "limit":3, "intent":"update", "want":[1,10]},
+      {"op":"failure", "id":"id-b", "base":"web", "at":1, "seconds":10, "limit":3, "intent":"update", "want":[2,21]},
+      {"op":"restart", "id":"id-a", "base":"other", "at":10, "want":true},
+      {"op":"restart", "id":"id-a", "base":"web", "at":10, "want":false},
+      {"op":"restart", "id":"id-b", "base":"other", "at":20, "want":false},
+      {"op":"retry", "id":"id-a", "base":"web", "at":20, "update":true, "want":null},
+      {"op":"retry", "id":"replacement", "base":"web", "at":21, "update":true, "want":"update"},
+      {"op":"retry", "base":"web", "at":21, "update":true, "want":null}
+    ]
+  },
+  {
+    "name": "retry floor after the limit may exceed the per-attempt cap",
+    "steps": [
+      {"op":"failure", "id":"a", "base":"web", "seconds":2000, "limit":3, "want":[1,2000]},
+      {"op":"failure", "id":"a", "base":"web", "seconds":2000, "limit":3, "want":[2,3600]},
+      {"op":"failure", "id":"a", "base":"web", "seconds":2000, "limit":3, "want":[3,6000]},
+      {"op":"failure", "id":"a", "base":"web", "seconds":2000, "limit":3, "want":[4,6000]},
+      {"op":"restart", "id":"a", "base":"web", "at":5999, "want":false},
+      {"op":"restart", "id":"a", "base":"web", "at":6000, "want":true}
+    ]
+  },
+  {
+    "name": "label removal clears intent under both keys before the deadline",
+    "steps": [
+      {"op":"failure", "id":"old", "base":"web", "seconds":10, "limit":4, "intent":"recreate", "want":[1,10]},
+      {"op":"retry", "id":"old", "base":"web", "at":1, "update":true, "want":null},
+      {"op":"restart", "id":"old", "base":"web", "at":2, "want":false},
+      {"op":"retry", "id":"old", "base":"other-name", "at":10, "recreate":true, "want":null},
+      {"op":"retry", "id":"new", "base":"web", "at":10, "recreate":true, "want":null},
+      {"op":"failure", "id":"new", "base":"web", "at":11, "seconds":10, "limit":4, "want":[2,31]}
+    ]
+  },
+  {
+    "name": "ID intent precedes name and empty actions leave intent intact",
+    "steps": [
+      {"op":"failure", "id":"a", "base":"web", "seconds":1, "limit":3, "intent":"update", "want":[1,1]},
+      {"op":"failure", "id":"b", "base":"web", "seconds":1, "limit":3, "intent":"recreate", "want":[2,2]},
+      {"op":"retry", "id":"a", "base":"web", "at":10, "update":true, "recreate":true, "want":"update"},
+      {"op":"retry", "id":"z", "base":"web", "at":10, "recreate":true, "want":"recreate"},
+      {"op":"failure", "id":"a", "base":"", "at":10, "seconds":1, "limit":3, "want":[2,12]},
+      {"op":"retry", "id":"a", "base":"web", "at":12, "update":true, "want":"update"},
+      {"op":"failure", "id":"a", "base":"", "at":12, "seconds":1, "limit":3, "intent":"restart", "want":[3,15]},
+      {"op":"retry", "id":"a", "base":"web", "at":15, "update":true, "recreate":true, "want":null}
+    ]
+  },
+  {
+    "name": "signed configuration is not silently made positive",
+    "steps": [
+      {"op":"failure", "id":"a", "base":"web", "seconds":-4, "limit":3, "want":[1,-4]},
+      {"op":"restart", "id":"a", "base":"web", "want":true},
+      {"op":"failure", "id":"", "base":"", "seconds":10, "limit":0, "want":null},
+      {"op":"restart", "id":"", "base":"", "want":true}
+    ]
+  }
+]
