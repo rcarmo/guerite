@@ -326,3 +326,11 @@ func replaceStateJSON(path string, value any) error {
 	}
 	return nil
 }
+
+// SaveKnown writes only the known-container file, as on a completed scan.
+func (s StateStore) SaveKnown(known KnownContainers) error {
+	if err := s.Paths.validateFiles(); err != nil {
+		return err
+	}
+	return writeStateJSON(s.Paths.KnownContainers, KnownContainers{IDs: sortedSet(known.IDs), Names: sortedSet(known.Names)})
+}

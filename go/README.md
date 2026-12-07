@@ -1,6 +1,6 @@
 # Guerite Go port
 
-The Go port covers environment settings, restart policy, recovery identity, state persistence, and Docker-event wakeup policy. It has no executable, Docker transport, or release integration. It does not replace the Python or Rust implementations.
+The Go port runs Guerite as a native executable. It reads the same environment variables and Python state files, listens for Docker events, runs scheduled work and exposes the optional HTTP API. The deployment still uses Python.
 
 ## Behaviour and structure
 
@@ -29,7 +29,21 @@ The shared policy timelines call the real Python helpers with synthetic state an
 
 ## Docker-event policy
 
-[`internal/events`](internal/events) implements the Python listener's supported events, label-presence checks, recovery-name resolution, and cooldown gate. Its reconnect delay starts at five seconds, doubles to sixty, and resets on receipt of a decoded event, including an uninteresting one. The parity test replays the thirteen recorded inputs from the Rust `is_monitored_event` work against the original Python helper. The stream and monitor loop are not wired yet.
+[`internal/events`](internal/events) implements the Python listener's supported events, label-presence checks, recovery-name resolution, and cooldown gate. Its reconnect delay starts at five seconds, doubles to sixty, and resets on receipt of a decoded event, including an uninteresting one. The parity test replays the thirteen recorded inputs from the Rust `is_monitored_event` work against the original Python helper.
+
+## Service
+
+- [`cmd/guerite`](cmd/guerite) loads settings and handles `SIGINT` and `SIGTERM`. Build with `cd go && go build -o /tmp/guerite ./cmd/guerite`. Use one controller per state directory. `GUERITE_RUN_ONCE=true` executes one scan and exits; it does not prevent mutations.
+- [`internal/schedule`](internal/schedule) evaluates croniter field order, aliases, optional seconds/year, day selectors, and IANA timezones. It chooses the first job on ties, handles spring-forward gaps and repeated fall-back times, and falls back to a five-minute wait without eligible schedules. As in Python, prune runs only when a scan lands on its cron slot.
+- [`internal/docker`](internal/docker) negotiates the Engine API over Unix sockets, TCP or HTTP(S). Registry pulls can use the local Docker config and credential helpers. SSH, Windows named pipes and legacy `.dockercfg` are outside this Linux port.
+- [`internal/service`](internal/service) selects opted-in workloads, orders dependencies, and runs updates, recreates, restarts, health actions, recovery and pruning from one scan loop. It sends Pushover and webhook notices and serves `POST /v1/update` and `GET`/`HEAD /v1/metrics` when enabled. An accepted POST wakes a scan; it does not bypass cron, labels or cooldowns.
+
+### Fail-closed differences
+
+- An upgrade needs a durable journal before renaming the original. A stopped replacement does not take the production name until it has passed the configured health check; the monitor re-inspects the promoted name, running state and available target image ID before deleting the original. If stopping the original fails, replacement rolls back.
+- Rollback, stalled recovery and stale-container pruning require live identity checks. An ambiguous temporary name, changed image or missing canonical identity can preserve an old container that Python would have removed. Ordinary scheduled actions skip recovery names. `GUERITE_DRY_RUN` suppresses hooks, recovery and pruning as well as workload restarts; it can still pull an image unless no-pull is set. Lifecycle hooks poll a detached exec for its exit code under the configured deadline; a timeout stops polling and does not kill the remote process.
+- Go uses absolute instants to time waits across offset changes. For independent services in a Compose group it uses a stable name order. Python's order for independent names can vary with its hash seed.
+- The synthetic Engine verifies request order and state changes without access to a real Docker daemon. Real Docker lifecycle, networks and private registries have not been qualified for release.
 
 ## Run the checks
 
@@ -37,18 +51,18 @@ Use Go 1.24 or newer. From the repository root:
 
 ```sh
 make -C go check
+(cd go && go test -race ./...)
+make -C go parity PYTHON=/path/to/venv/bin/python
+make -C go scenarios PYTHON=/path/to/venv/bin/python RECEIPTS=/tmp/guerite-scenarios
 ```
 
-To compare with the Python oracle, use an interpreter with the dependencies in [`pyproject.toml`](../pyproject.toml) installed:
+The Python interpreter needs the dependencies in [`pyproject.toml`](../pyproject.toml). The scheduler compares 59 recorded Rust fixtures with both Go and Python. The four [Docker scenarios](../rust/scenarios/README.md) check both executables against isolated fake Engines and notification sinks. Go's rollback scenario expects two additional ID inspections; requests, outcomes and persisted state use the same expectations.
+
+Run the 46 preserved HTTP cases from a clean committed checkout with `rust-anything` installed:
 
 ```sh
-make -C go parity PYTHON=/path/to/venv/bin/python
+GUERITE_REPLAY_RECEIPTS=/tmp/guerite-http-results \
+  make -C go replay PYTHON=/path/to/venv/bin/python
 ```
 
-The parity target never connects to Docker or reads deployment state. It compares both implementations on synthetic inputs for settings, eligibility, failure deadlines, recovery identity, paths, persisted file round trips, and event filtering.
-
-## Next slices
-
-1. Match Python cron scheduling, including timezone and invalid-schedule handling, and wire the event wakeup policy to the stream and scan loop.
-2. Port scan orchestration and the Docker and notification adapters. Match the Python order of reads and effects, including reinspection before deletion. Replay the existing [fault scenarios](../rust/scenarios/README.md).
-3. Port the HTTP and CLI surfaces and run the preserved 46 HTTP replays, full source suites and isolated recovery/rollback scenarios. Deployment remains separate.
+The HTTP check uses the original fixture manifest and launcher. It records both replays, witnesses the Go executable launching, and requires the negative control to fail. All Engine and notification endpoints in these checks are synthetic.

@@ -2,6 +2,7 @@
 package state
 
 import (
+	"maps"
 	"math"
 	"sync"
 	"time"
@@ -228,4 +229,32 @@ func boundedDeadline(now time.Time, delaySeconds int64) time.Time {
 		return lastDatetime
 	}
 	return until
+}
+
+// ClearRestartFailure removes retry intent and deadlines for the supplied identities.
+func (s *MonitorState) ClearRestartFailure(identities ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range identities {
+		delete(s.restarts, id)
+	}
+}
+
+// HealthBackoff returns an independent snapshot for persistence.
+func (s *MonitorState) HealthBackoff() map[string]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.healthBackoff)
+}
+
+// RestartDeadline returns the active deadline, preferring the ID's record.
+func (s *MonitorState) RestartDeadline(containerID, baseName string, now time.Time) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, id := range [...]string{containerID, baseName} {
+		if record, ok := s.restarts[id]; ok && now.Before(record.until) {
+			return record.until
+		}
+	}
+	return time.Time{}
 }
