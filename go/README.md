@@ -42,9 +42,11 @@ The shared policy timelines call the real Python helpers with synthetic state an
 
 - An upgrade needs a durable journal before renaming the original. A stopped replacement does not take the production name until it has passed the configured health check; the monitor re-inspects the promoted name, running state and available target image ID before deleting the original. If stopping the original fails, replacement rolls back.
 - Before replacing a container, Go proves the temporary container ID, name, image and stopped state. It preserves inspected volume sources and holds pruning while a journal still tracks an unresolved upgrade.
+- Container create carries network aliases, static IPs, MAC addresses and gateway priority. Docker joins the networks on start. Go checks the replacement's endpoint identity before promotion and after rename; a mismatch rolls back. Engines older than API 1.44 cannot recreate a multi-network container through this path, and preserving nonzero gateway priority needs API 1.48. Go refuses either unsupported plan before changing the original.
+- Recovery and stale-container removal respect scope and name filters, using the original workload name for temporary containers. The optional Docker image prune remains daemon-wide.
 - Rollback, stalled recovery and stale-container pruning require live identity checks. An ambiguous temporary name, changed image or missing canonical identity can preserve an old container that Python would have removed. Ordinary scheduled actions skip recovery names. `GUERITE_DRY_RUN` suppresses hooks, recovery and pruning as well as workload restarts; it can still pull an image unless no-pull is set. Lifecycle hooks poll a detached exec for its exit code under the configured deadline; a timeout stops polling and does not kill the remote process.
 - Go uses absolute instants to time waits across offset changes. For independent services in a Compose group it uses a stable name order. Python's order for independent names can vary with its hash seed.
-- The synthetic Engine verifies request order and state changes without access to a real Docker daemon. Real Docker lifecycle, networks and private registries have not been qualified for release.
+- Synthetic tests check request order and state. Live Linux/amd64 tests cover dual-stack bridge recreate, network-drift rollback, scoped recovery and an authenticated loopback registry upgrade. Other network drivers and registry configurations have not been qualified for release.
 
 ## Run the checks
 

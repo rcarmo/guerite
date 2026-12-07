@@ -145,7 +145,11 @@ func TestPythonCreateParity(t *testing.T) {
 			if env, ok := expected["Env"].([]any); ok && len(env) == 0 {
 				delete(expected, "Env")
 			}
-			actual, err := createBody(docker.Container{Data: attrs}, fixtureRef, attrs.Object("NetworkSettings").Object("Networks"))
+			network, err := planNetworks(attrs, 45)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual, err := createBody(docker.Container{Data: attrs}, fixtureRef, network.endpoints)
 			if err != nil {
 				t.Fatal(err)
 			}

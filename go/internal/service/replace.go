@@ -60,53 +60,7 @@ func (m *Monitor) track(id string, upgrade state.UpgradeState) error {
 	return m.store.SaveUpgrades(m.upgrades)
 }
 
-func endpoint(o docker.Object) docker.Object {
-	out := docker.Object{}
-	if aliases := o.Strings("Aliases"); len(aliases) > 0 {
-		out["Aliases"] = aliases
-	}
-	if opts := o.Object("DriverOpts"); len(opts) > 0 {
-		out["DriverOpts"] = opts
-	}
-	if mac := o.String("MacAddress"); mac != "" {
-		out["MacAddress"] = mac
-	}
-	ipam := docker.Object{}
-	for _, key := range []string{"IPv4Address", "IPv6Address"} {
-		if value := o.Object("IPAMConfig").String(key); value != "" {
-			ipam[key] = value
-		}
-	}
-	if ips := o.Object("IPAMConfig")["LinkLocalIPs"]; ips != nil {
-		ipam["LinkLocalIPs"] = ips
-	}
-	if len(ipam) > 0 {
-		out["IPAMConfig"] = ipam
-	}
-	links := map[string]string{}
-	for name, alias := range o.Object("Links") {
-		if value, ok := alias.(string); ok {
-			links[name] = value
-		}
-	}
-	for _, link := range o.Strings("Links") {
-		name, alias, found := strings.Cut(link, ":")
-		if !found {
-			alias = name
-		}
-		links[name] = alias
-	}
-	if len(links) > 0 {
-		items := make([]string, 0, len(links))
-		for _, name := range keys(links) {
-			items = append(items, name+":"+links[name])
-		}
-		out["Links"] = items
-	}
-	return out
-}
-
-func createBody(c docker.Container, ref string, networks docker.Object) (docker.Object, error) {
+func createBody(c docker.Container, ref string, endpoints docker.Object) (docker.Object, error) {
 	body := docker.Object{"Image": ref}
 	cfg := c.Data.Object("Config")
 	body["AttachStdout"], body["AttachStderr"] = true, true
@@ -140,12 +94,8 @@ func createBody(c docker.Container, ref string, networks docker.Object) (docker.
 		}
 		body["ExposedPorts"] = qualified
 	}
-	if len(networks) > 0 {
-		values := docker.Object{}
-		for name, net := range networks {
-			values[name] = endpoint(docker.AsObject(net))
-		}
-		body["NetworkingConfig"] = docker.Object{"EndpointsConfig": values}
+	if len(endpoints) > 0 {
+		body["NetworkingConfig"] = docker.Object{"EndpointsConfig": endpoints}
 	}
 	return body, nil
 }
@@ -193,8 +143,12 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 	if name == "" || c.ID == "" {
 		return false
 	}
-	networks := c.Data.Object("NetworkSettings").Object("Networks")
-	body, planErr := createBody(c, ref, networks)
+	networks, planErr := planNetworks(c.Data, m.docker.APIMinor())
+	if planErr != nil {
+		m.failure(c, name, action, planErr, notify, log)
+		return false
+	}
+	body, planErr := createBody(c, ref, networks.endpoints)
 	if planErr != nil {
 		m.failure(c, name, action, planErr, notify, log)
 		return false
@@ -269,9 +223,6 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 			slog.Warn("Could not stop old container", "name", name, "error", err)
 			return err
 		}
-		if err := m.attachNetworks(ctx, newID, networks); err != nil {
-			return err
-		}
 		if err := verifyStoppedReplacement(); err != nil {
 			return err
 		}
@@ -289,6 +240,9 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 		if err != nil || !runningMatches(ready, true) {
 			return errors.New("replacement was not proven running before promotion")
 		}
+		if err := networks.verify(ready.Data); err != nil {
+			return err
+		}
 		if err := m.docker.Rename(ctx, newID, name); err != nil {
 			return err
 		}
@@ -296,6 +250,9 @@ func (m *Monitor) replace(ctx context.Context, c docker.Container, ref, target, 
 		live, err := m.docker.Inspect(ctx, name)
 		if err != nil || live.ID != newID || live.Name != name || !runningMatches(live, true) || live.ImageID != expectedImage {
 			return errors.New("replacement identity, image or running state could not be verified")
+		}
+		if err := networks.verify(live.Data); err != nil {
+			return err
 		}
 		m.created[newID] = true
 		m.updateLog(log, notify, "Created container %s (%s)", name, ref)
@@ -399,22 +356,4 @@ func (m *Monitor) rollback(ctx context.Context, old docker.Container, name, oldN
 		}
 	}
 	return ok
-}
-
-func (m *Monitor) attachNetworks(ctx context.Context, id string, networks docker.Object) error {
-	var attached []string
-	for _, name := range keys(networks) {
-		data := docker.AsObject(networks[name])
-		if data.String("MacAddress") == "" {
-			continue
-		}
-		if err := m.docker.ConnectNetwork(ctx, name, id, endpoint(data)); err != nil {
-			for _, network := range attached {
-				_ = m.docker.DisconnectNetwork(ctx, network, id)
-			}
-			return err
-		}
-		attached = append(attached, name)
-	}
-	return nil
 }

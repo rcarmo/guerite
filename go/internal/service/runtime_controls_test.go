@@ -153,48 +153,6 @@ func TestDetectBatchesOnlyNewNamesAcrossScans(t *testing.T) {
 	}
 }
 
-func TestPartialNetworkAttachmentDisconnectsOnlyWhatItAttached(t *testing.T) {
-	var mu sync.Mutex
-	var ops []string
-	s := fixtureSettings(t)
-	server := mockEngine(t, func(w http.ResponseWriter, r *http.Request, path string) {
-		mu.Lock()
-		defer mu.Unlock()
-		ops = append(ops, path)
-		var body docker.Object
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.String("Container") != "replacement" {
-			t.Error("wrong network action target")
-		}
-		switch path {
-		case "/networks/a/connect":
-			if body.Object("EndpointConfig").String("MacAddress") != "02:00:00:00:00:01" {
-				t.Error("lost network MAC")
-			}
-		case "/networks/b/connect":
-			w.WriteHeader(500)
-			fmt.Fprint(w, `{"message":"fixture attach failure"}`)
-			return
-		case "/networks/a/disconnect":
-			if body.Bool("Force") {
-				t.Error("unexpected forced detach")
-			}
-		default:
-			t.Errorf("unexpected operation %s", path)
-		}
-		w.WriteHeader(204)
-	})
-	m := fixtureMonitor(t, s, server)
-	networks := fixtureJSON(t, `{"b":{"MacAddress":"02:00:00:00:00:02"},"a":{"MacAddress":"02:00:00:00:00:01"},"no-mac":{}}`)
-	if err := m.attachNetworks(t.Context(), "replacement", networks); err == nil || !strings.Contains(err.Error(), "fixture attach failure") {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !slices.Equal(ops, []string{"/networks/a/connect", "/networks/b/connect", "/networks/a/disconnect"}) {
-		t.Fatalf("effects %v", ops)
-	}
-}
-
 func TestLifecycleHookFailureNotificationAndDryRun(t *testing.T) {
 	var mu sync.Mutex
 	var ops []string

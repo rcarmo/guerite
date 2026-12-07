@@ -106,12 +106,25 @@ func (m *Monitor) selectContainers(ctx context.Context) []docker.Container {
 			}
 		}
 	}
-	s := m.settings
 	return slices.DeleteFunc(selected, func(c docker.Container) bool {
-		labels := c.Labels()
-		scope, hasScope := labels[s.ScopeLabel]
-		return s.Scope != nil && (!hasScope || scope != *s.Scope) || len(s.IncludeContainers) > 0 && !slices.Contains(s.IncludeContainers, c.Name) || slices.Contains(s.ExcludeContainers, c.Name)
+		return !m.matchesContainerFilters(c, c.Name)
 	})
+}
+
+// Recovery supplies the logical original name, not a transient -guerite-old
+// or -guerite-new name. Scope still comes from the actual container labels.
+func (m *Monitor) matchesContainerFilters(c docker.Container, name string) bool {
+	s := m.settings
+	scope, hasScope := c.Labels()[s.ScopeLabel]
+	if s.Scope != nil && (!hasScope || scope != *s.Scope) {
+		return false
+	}
+	return m.matchesNameFilters(name)
+}
+
+func (m *Monitor) matchesNameFilters(name string) bool {
+	s := m.settings
+	return (len(s.IncludeContainers) == 0 || slices.Contains(s.IncludeContainers, name)) && !slices.Contains(s.ExcludeContainers, name)
 }
 
 func base(c docker.Container) string { return state.StripRecoverySuffix(c.Name) }

@@ -85,6 +85,7 @@ func (c Container) Health() string {
 // connections; an active stream is owned by its context and response body.
 type Client struct {
 	origin, version  string
+	apiMinor         int
 	requests, stream *http.Client
 }
 
@@ -139,8 +140,12 @@ func Connect(ctx context.Context, endpoint string) (*Client, error) {
 		return nil, errors.New("unsupported Docker API version")
 	}
 	c.version = "/v" + version.APIVersion
+	c.apiMinor = m
 	return c, nil
 }
+
+// APIMinor is the negotiated Docker 1.x API minor version.
+func (c *Client) APIMinor() int { return c.apiMinor }
 
 func (c *Client) Close() { c.requests.CloseIdleConnections(); c.stream.CloseIdleConnections() }
 
@@ -349,15 +354,6 @@ func (c *Client) Create(ctx context.Context, name string, body Object) (string, 
 		return "", errors.New("Docker create returned no container ID")
 	}
 	return result.ID, nil
-}
-func (c *Client) ConnectNetwork(ctx context.Context, network, id string, endpoint Object) error {
-	path := "/networks/" + url.PathEscape(network) + "/connect"
-	return c.decode(ctx, "POST", path, nil, Object{"Container": id, "EndpointConfig": endpoint}, nil, true)
-}
-
-func (c *Client) DisconnectNetwork(ctx context.Context, network, id string) error {
-	path := "/networks/" + url.PathEscape(network) + "/disconnect"
-	return c.decode(ctx, "POST", path, nil, Object{"Container": id, "Force": false}, nil, true)
 }
 func (c *Client) RemoveImage(ctx context.Context, id string) error {
 	return c.decode(ctx, "DELETE", "/images/"+url.PathEscape(id), url.Values{"force": {"False"}, "noprune": {"False"}}, nil, nil, true)

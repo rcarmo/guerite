@@ -33,13 +33,18 @@ func fixtureSettings(t *testing.T) config.Settings {
 
 func mockEngine(t *testing.T, body func(http.ResponseWriter, *http.Request, string)) *httptest.Server {
 	t.Helper()
+	return mockEngineAPI(t, "1.45", body)
+}
+
+func mockEngineAPI(t *testing.T, version string, body func(http.ResponseWriter, *http.Request, string)) *httptest.Server {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/version" {
-			fmt.Fprint(w, `{"ApiVersion":"1.45"}`)
+			fmt.Fprintf(w, `{"ApiVersion":%q}`, version)
 			return
 		}
-		if after, ok := strings.CutPrefix(r.URL.Path, "/v1.45"); ok {
+		if after, ok := strings.CutPrefix(r.URL.Path, "/v"+version); ok {
 			body(w, r, after)
 			return
 		}

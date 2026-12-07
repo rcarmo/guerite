@@ -24,11 +24,16 @@ func (m *Monitor) recover(ctx context.Context, log *[]string) {
 		if record.Status != "in-progress" || record.StartedAt == nil || m.clock().Sub(*record.StartedAt) <= seconds(m.settings.UpgradeStallTimeoutSeconds) {
 			continue
 		}
-		var inspectedName *string
-		if live, err := m.docker.Inspect(ctx, id); err == nil && live.ID == id {
-			inspectedName = &live.Name
+		name := state.ResolveStalledRecoveryBase(id, record.BaseName, nil)
+		if live, err := m.docker.Inspect(ctx, id); err == nil {
+			name = state.ResolveStalledRecoveryBase(id, record.BaseName, &live.Name)
+			if live.ID != id || !m.matchesContainerFilters(live, name) {
+				continue
+			}
 		}
-		name := state.ResolveStalledRecoveryBase(id, record.BaseName, inspectedName)
+		if !m.matchesNameFilters(name) {
+			continue
+		}
 		ok := m.stalled(ctx, name, id, record, log, notify)
 		record.Status = "failed"
 		if err := m.track(id, record); err != nil {
@@ -77,7 +82,7 @@ func (m *Monitor) recoverOrphans(ctx context.Context, log *[]string, notify bool
 
 func (m *Monitor) stalled(ctx context.Context, name, oldID string, record state.UpgradeState, log *[]string, notify bool) bool {
 	rows, err := m.docker.List(ctx, true, "")
-	if err != nil || name == "" {
+	if err != nil || name == "" || !m.matchesNameFilters(name) {
 		return false
 	}
 	var old, newRows []docker.Container
@@ -99,15 +104,18 @@ func (m *Monitor) stalled(ctx context.Context, name, oldID string, record state.
 	if len(old) > 1 || len(newRows) > 1 {
 		return false
 	}
+	if canonical.ID != "" && !m.matchesContainerFilters(canonical, name) {
+		return false
+	}
 	if len(old) == 0 && len(newRows) == 0 {
-		return true
+		return canonical.ID != "" || m.settings.Scope == nil
 	}
 	if len(old) > 0 {
 		if old[0].ID != oldID || noRestart(old[0], m.settings) {
 			return false
 		}
 		live, err := m.prove(ctx, oldID, old[0].Name)
-		if err != nil || record.OriginalImageID != "" && live.ImageID != record.OriginalImageID {
+		if err != nil || !m.matchesContainerFilters(live, name) || noRestart(live, m.settings) || record.OriginalImageID != "" && live.ImageID != record.OriginalImageID {
 			return false
 		}
 	}
@@ -117,13 +125,13 @@ func (m *Monitor) stalled(ctx context.Context, name, oldID string, record state.
 	}
 	if canonical.ID != "" {
 		live, err := m.docker.Inspect(ctx, name)
-		if err != nil || live.ID != canonical.ID || live.Name != name || !live.Running() {
+		if err != nil || live.ID != canonical.ID || live.Name != name || !live.Running() || !m.matchesContainerFilters(live, name) {
 			return false
 		}
 	}
 	for _, c := range newRows {
 		live, err := m.prove(ctx, c.ID, c.Name)
-		if err != nil || noRestart(live, m.settings) || record.TargetImageID != "" && live.ImageID != record.TargetImageID || m.docker.Remove(ctx, c.ID, true) != nil {
+		if err != nil || !m.matchesContainerFilters(live, name) || noRestart(live, m.settings) || record.TargetImageID != "" && live.ImageID != record.TargetImageID || m.docker.Remove(ctx, c.ID, true) != nil {
 			return false
 		}
 	}
@@ -131,11 +139,11 @@ func (m *Monitor) stalled(ctx context.Context, name, oldID string, record state.
 }
 
 func (m *Monitor) promote(ctx context.Context, c docker.Container, name, kind string, log *[]string, notify bool) bool {
-	if noRestart(c, m.settings) {
+	if !m.matchesContainerFilters(c, name) || noRestart(c, m.settings) {
 		return false
 	}
 	live, err := m.prove(ctx, c.ID, c.Name)
-	if err != nil || live.ImageID == "" || live.ImageID != c.ImageID || noRestart(live, m.settings) {
+	if err != nil || !m.matchesContainerFilters(live, name) || live.ImageID == "" || live.ImageID != c.ImageID || noRestart(live, m.settings) {
 		return false
 	}
 	if _, err := m.docker.Inspect(ctx, name); !docker.NotFound(err) {
@@ -201,7 +209,7 @@ func (m *Monitor) reconcile(ctx context.Context, known map[string]docker.Contain
 				continue
 			}
 		}
-		if c.ID == "" || c.Name == "" || base(c) != c.Name {
+		if c.ID == "" || c.Name == "" || base(c) != c.Name || !m.matchesContainerFilters(c, c.Name) {
 			continue
 		}
 		if record.BaseName == "" {
@@ -254,14 +262,14 @@ func (m *Monitor) pruneImages(ctx context.Context, log *[]string) {
 		}
 		p := state.ParseRecoveryName(c.Name)
 		created, parseErr := time.Parse(time.RFC3339Nano, c.Data.String("Created"))
-		if p != nil && parseErr == nil && m.clock().Sub(created) >= seconds(m.settings.RollbackGraceSeconds) && !noRestart(c, m.settings) {
+		if p != nil && m.matchesContainerFilters(c, p.BaseName) && parseErr == nil && m.clock().Sub(created) >= seconds(m.settings.RollbackGraceSeconds) && !noRestart(c, m.settings) {
 			canonical := byName[p.BaseName]
 			if canonical.ID != "" && canonical.ID != c.ID {
 				// Confirm live temp and canonical identities just before removal.
 				temp, tempErr := m.prove(ctx, c.ID, c.Name)
 				current, currentErr := m.docker.Inspect(ctx, p.BaseName)
 				_, tempStateKnown := temp.Data.Object("State")["Running"].(bool)
-				if tempErr == nil && tempStateKnown && temp.ImageID != "" && temp.ImageID == c.ImageID && currentErr == nil && current.ID == canonical.ID && current.Name == p.BaseName && current.Running() && m.docker.Remove(ctx, c.ID, true) == nil {
+				if tempErr == nil && tempStateKnown && temp.ImageID != "" && temp.ImageID == c.ImageID && currentErr == nil && current.ID == canonical.ID && current.Name == p.BaseName && current.Running() && m.matchesContainerFilters(temp, p.BaseName) && m.matchesContainerFilters(current, p.BaseName) && !noRestart(temp, m.settings) && m.docker.Remove(ctx, c.ID, true) == nil {
 					running := ""
 					if temp.Running() {
 						running = "running "

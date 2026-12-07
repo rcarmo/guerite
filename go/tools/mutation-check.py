@@ -26,6 +26,12 @@ CASES = (
      "TestCreatePreservesVolumeIdentityAndOptions", "host config ="),
     ("http-trigger", "runtime.go", "\n\t\t\ttrigger()\n", "\n",
      "TestHTTPAPIWakesIdleRuntimeAndCancels", "did not observe 2 scans"),
+    ("network-promotion", "replace.go", "if err := networks.verify(ready.Data); err != nil {",
+     "if err := networks.verify(ready.Data); false && err != nil {",
+     "TestReplacementNetworkContract/wrong-id", "effects="),
+    ("recovery-scope", "recovery.go", "!m.matchesContainerFilters(live, name) || noRestart(live, m.settings) || record.TargetImageID",
+     "noRestart(live, m.settings) || record.TargetImageID",
+     "TestStalledRollbackDoesNotRemoveForeignReplacement", "rollback mutated foreign replacement"),
 )
 
 
