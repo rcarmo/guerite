@@ -104,12 +104,13 @@ func TestPolicyCases(t *testing.T) {
 	}
 }
 
-func TestPythonPolicyParity(t *testing.T) {
+func runPythonOracle(t *testing.T, script, fixture string) []byte {
+	t.Helper()
 	python := os.Getenv("GUERITE_PYTHON")
 	if python == "" {
 		t.Skip("run make parity PYTHON=/path/to/python with the Python package dependencies installed")
 	}
-	cmd := exec.Command(python, "-B", "testdata/policy_oracle.py", policyFixtures)
+	cmd := exec.CommandContext(t.Context(), python, "-B", script, fixture)
 	result, err := cmd.Output()
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -117,6 +118,11 @@ func TestPythonPolicyParity(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
+	return result
+}
+
+func TestPythonPolicyParity(t *testing.T) {
+	result := runPythonOracle(t, "testdata/policy_oracle.py", policyFixtures)
 	var pythonRows [][]any
 	if err := json.Unmarshal(result, &pythonRows); err != nil {
 		t.Fatalf("invalid Python result: %v: %s", err, result)

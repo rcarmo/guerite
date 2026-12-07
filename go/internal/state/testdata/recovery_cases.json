@@ -1,0 +1,23 @@
+[
+  {"title":"legacy old name", "op":"parse", "name":"app-guerite-old-a", "want":[["app","old","a",null,null],"app"]},
+  {"title":"extended new name", "op":"parse", "name":"web-guerite-new-deadbeef-1700000000-3", "want":[["web","new","deadbeef","1700000000","3"],"web"]},
+  {"title":"failed name with Unicode decimal values", "op":"parse", "name":"web-guerite-failed-id-٠٠١٢-𝟒３", "want":[["web","failed","id","12","43"],"web"]},
+  {"title":"greedy base with nested suffixes", "op":"parse", "name":"app-guerite-old-a-guerite-new-b", "want":[["app-guerite-old-a","new","b",null,null],"app"]},
+  {"title":"invalid tail does not strip an inner marker", "op":"parse", "name":"app-guerite-old-a-guerite-invalid-b", "want":[null,"app-guerite-old-a-guerite-invalid-b"]},
+  {"title":"legacy suffix includes its final newline", "op":"parse", "name":"app-guerite-old-key\n", "want":[["app","old","key\n",null,null],"app"]},
+  {"title":"extended numbers before final newline", "op":"parse", "name":"app-guerite-old-key-12-3\n", "want":[["app","old","key","12","3"],"app"]},
+  {"title":"numeric symbol outside Unicode decimal category", "op":"parse", "name":"app-guerite-old-key-²-3", "want":[null,"app-guerite-old-key-²-3"]},
+  {"title":"empty base stays unrecognised", "op":"parse", "name":"-guerite-new-id", "want":[null,"-guerite-new-id"]},
+  {"title":"deterministic generation with zero timestamp", "op":"format", "base":"web", "kind":"failed", "suffix":"tmp", "timestamp":0, "count":2, "want":"web-guerite-failed-tmp-0-2"},
+  {"title":"successful inspect takes the live nested name", "op":"stalled", "id":"sha256:0123456789abcdef", "base":"stale", "live":"live-guerite-old-a-guerite-new-b", "want":"live"},
+  {"title":"failed inspect keeps the journal name verbatim", "op":"stalled", "id":"sha256:0123456789abcdef", "base":"stale-guerite-old-a", "want":"stale-guerite-old-a"},
+  {"title":"empty successful inspect strips the journal fallback", "op":"stalled", "id":"sha256:0123456789abcdef", "base":"stale-guerite-old-a", "live":"", "want":"stale"},
+  {"title":"missing base uses the last colon and twelve code points", "op":"stalled", "id":"repo:sha256:東京abcdefghijklmn", "want":"東京abcdefghij"},
+  {"title":"manual resolution refuses the old image", "op":"manual", "id":"a", "original":"same", "current":"same", "live":"web", "want":null},
+  {"title":"manual resolution refuses an opaque current image", "op":"manual", "id":"a", "target":"next", "live":"web", "want":null},
+  {"title":"manual resolution refuses an ambiguous image without original", "op":"manual", "id":"a", "target":"next", "current":"other", "live":"web", "want":null},
+  {"title":"manual resolution accepts a proven target and strips fallback", "op":"manual", "id":"a", "target":"next", "current":"next", "base":"web-guerite-new-a", "live":"", "want":"web"},
+  {"title":"manual resolution uses the actual name of a changed image", "op":"manual", "id":"a", "original":"old-image", "target":"next", "current":"other", "base":"stale", "live":"web-guerite-old-b", "want":"web"},
+  {"title":"Python replaces every occurrence even in directory names", "op":"paths", "primary":"/var/archive.json/state.json", "want":["/var/archive.json/state.json","/var/archive_known.json/state_known.json","/var/archive_upgrade.json/state_upgrade.json"]},
+  {"title":"extensionless paths collide before I/O", "op":"paths", "primary":"/var/guerite-state", "want":["/var/guerite-state","/var/guerite-state","/var/guerite-state"]}
+]
