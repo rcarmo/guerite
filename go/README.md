@@ -1,6 +1,6 @@
 # Guerite Go port
 
-The Go port covers environment settings, restart policy, recovery identity, and Python-compatible state persistence. It has no executable, Docker client, or release integration. It does not replace the Python or Rust implementations.
+The Go port covers environment settings, restart policy, recovery identity, state persistence, and Docker-event wakeup policy. It has no executable, Docker transport, or release integration. It does not replace the Python or Rust implementations.
 
 ## Behaviour and structure
 
@@ -27,6 +27,10 @@ The shared policy timelines call the real Python helpers with synthetic state an
 
 [`internal/config`](internal/config) loads the 51 fields of Python's [`Settings`](../guerite/config.py). A reader function keeps the environment injectable and preserves the distinction between absent, explicitly empty, and whitespace-trimmed settings. The fixtures compare the whole struct against Python with synthetic values. Integer settings outside Go's signed 64-bit range return a startup error without exposing the value; a caller must stop on error. Do not log the settings struct, which can contain HTTP and notification credentials.
 
+## Docker-event policy
+
+[`internal/events`](internal/events) implements the Python listener's supported events, label-presence checks, recovery-name resolution, and cooldown gate. Its reconnect delay starts at five seconds, doubles to sixty, and resets on receipt of a decoded event, including an uninteresting one. The parity test replays the thirteen recorded inputs from the Rust `is_monitored_event` work against the original Python helper. The stream and monitor loop are not wired yet.
+
 ## Run the checks
 
 Use Go 1.24 or newer. From the repository root:
@@ -41,10 +45,10 @@ To compare with the Python oracle, use an interpreter with the dependencies in [
 make -C go parity PYTHON=/path/to/venv/bin/python
 ```
 
-The parity target never connects to Docker or reads deployment state. It compares both implementations on synthetic inputs for settings, eligibility, failure deadlines, recovery identity, paths, and persisted file round trips.
+The parity target never connects to Docker or reads deployment state. It compares both implementations on synthetic inputs for settings, eligibility, failure deadlines, recovery identity, paths, persisted file round trips, and event filtering.
 
 ## Next slices
 
-1. Match Python scheduling and event wakeups, including timezone and invalid-schedule handling.
+1. Match Python cron scheduling, including timezone and invalid-schedule handling, and wire the event wakeup policy to the stream and scan loop.
 2. Port scan orchestration and the Docker and notification adapters. Match the Python order of reads and effects, including reinspection before deletion. Replay the existing [fault scenarios](../rust/scenarios/README.md).
 3. Port the HTTP and CLI surfaces and run the preserved 46 HTTP replays, full source suites and isolated recovery/rollback scenarios. Deployment remains separate.

@@ -138,6 +138,11 @@ func recoveryFallback(containerID, persistedBase string) string {
 	if persistedBase != "" {
 		return persistedBase
 	}
+	return ShortContainerID(containerID)
+}
+
+// ShortContainerID returns Python's first 12 code points after the last colon.
+func ShortContainerID(containerID string) string {
 	short := containerID[strings.LastIndexByte(containerID, ':')+1:]
 	remaining := 12
 	for offset := range short {
