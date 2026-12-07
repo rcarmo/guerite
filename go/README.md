@@ -1,6 +1,6 @@
 # Guerite Go port
 
-The Go port covers restart policy, recovery identity, and Python-compatible state persistence. It has no executable, Docker client, or release integration. It does not replace the Python or Rust implementations.
+The Go port covers environment settings, restart policy, recovery identity, and Python-compatible state persistence. It has no executable, Docker client, or release integration. It does not replace the Python or Rust implementations.
 
 ## Behaviour and structure
 
@@ -23,6 +23,10 @@ The shared policy timelines call the real Python helpers with synthetic state an
 - The store reads Python health deadlines, known-container sets, and upgrade journals. It returns valid data alongside diagnostics for rejected entries, following the Rust checks for malformed types or timezone-naive timestamps. It does not implement the Rust-only expected-container journal.
 - Health and upgrade journal updates can be written separately before later effects. Each Linux write uses a private temporary file, file sync, same-directory rename, and directory sync. The files are replaced individually, not as one transaction. Go and Python can both read the files written by the other. The ordinary flush keeps an absent empty health file absent.
 
+## Environment settings
+
+[`internal/config`](internal/config) loads the 51 fields of Python's [`Settings`](../guerite/config.py). A reader function keeps the environment injectable and preserves the distinction between absent, explicitly empty, and whitespace-trimmed settings. The fixtures compare the whole struct against Python with synthetic values. Integer settings outside Go's signed 64-bit range return a startup error without exposing the value; a caller must stop on error. Do not log the settings struct, which can contain HTTP and notification credentials.
+
 ## Run the checks
 
 Use Go 1.24 or newer. From the repository root:
@@ -37,10 +41,10 @@ To compare with the Python oracle, use an interpreter with the dependencies in [
 make -C go parity PYTHON=/path/to/venv/bin/python
 ```
 
-The parity target never connects to Docker or reads deployment state. It runs both implementations on the same JSON inputs and checks eligibility, stored failure deadlines, recovery identity, and state-file paths.
+The parity target never connects to Docker or reads deployment state. It compares both implementations on synthetic inputs for settings, eligibility, failure deadlines, recovery identity, paths, and persisted file round trips.
 
 ## Next slices
 
-1. Match the Python configuration and scheduling rules.
+1. Match Python scheduling and event wakeups, including timezone and invalid-schedule handling.
 2. Port scan orchestration and the Docker and notification adapters. Match the Python order of reads and effects, including reinspection before deletion. Replay the existing [fault scenarios](../rust/scenarios/README.md).
 3. Port the HTTP and CLI surfaces and run the preserved 46 HTTP replays, full source suites and isolated recovery/rollback scenarios. Deployment remains separate.

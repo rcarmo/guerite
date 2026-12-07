@@ -1,0 +1,93 @@
+[
+  {
+    "name": "all defaults",
+    "env": {}
+  },
+  {
+    "name": "all supported variables",
+    "env": {
+      "DOCKER_HOST": " keep spaces ",
+      "GUERITE_UPDATE_LABEL": " keep spaces ",
+      "GUERITE_RESTART_LABEL": " keep spaces ",
+      "GUERITE_RECREATE_LABEL": " keep spaces ",
+      "GUERITE_HEALTH_CHECK_LABEL": " keep spaces ",
+      "GUERITE_HEALTH_CHECK_BACKOFF_SECONDS": " +١_２ ",
+      "GUERITE_HEALTH_CHECK_TIMEOUT_SECONDS": " +١_２ ",
+      "GUERITE_PRUNE_TIMEOUT_SECONDS": "٠",
+      "GUERITE_NOTIFICATIONS": " Restart ,  DETECT ,restart ",
+      "GUERITE_TZ": " keep spaces ",
+      "GUERITE_PUSHOVER_TOKEN": "",
+      "GUERITE_PUSHOVER_USER": "",
+      "GUERITE_PUSHOVER_API": " keep spaces ",
+      "GUERITE_WEBHOOK_URL": "\t chosen synthetic \n",
+      "GUERITE_DRY_RUN": " yEs ",
+      "GUERITE_LOG_LEVEL": " keep spaces ",
+      "GUERITE_STATE_FILE": " keep spaces ",
+      "GUERITE_PRUNE_CRON": "\t chosen synthetic \n",
+      "GUERITE_ROLLBACK_GRACE_SECONDS": " +١_２ ",
+      "GUERITE_RESTART_RETRY_LIMIT": " +١_２ ",
+      "GUERITE_DEPENDS_LABEL": " keep spaces ",
+      "GUERITE_ACTION_COOLDOWN_SECONDS": " +١_２ ",
+      "GUERITE_UPGRADE_STALL_TIMEOUT_SECONDS": " +١_２ ",
+      "GUERITE_DOCKER_CONNECT_RETRIES": " +١_２ ",
+      "GUERITE_DOCKER_CONNECT_BACKOFF_SECONDS": " +١_２ ",
+      "GUERITE_MONITOR_ONLY": " yEs ",
+      "GUERITE_NO_PULL": " yEs ",
+      "GUERITE_NO_RESTART": " yEs ",
+      "GUERITE_MONITOR_ONLY_LABEL": " keep spaces ",
+      "GUERITE_NO_PULL_LABEL": " keep spaces ",
+      "GUERITE_NO_RESTART_LABEL": " keep spaces ",
+      "GUERITE_SCOPE_LABEL": " keep spaces ",
+      "GUERITE_SCOPE": "\t chosen synthetic \n",
+      "GUERITE_INCLUDE_CONTAINERS": "Web,db\t api db\u001cweb",
+      "GUERITE_EXCLUDE_CONTAINERS": "Web,db\t api db\u001cweb",
+      "GUERITE_ROLLING_RESTART": " yEs ",
+      "GUERITE_STOP_TIMEOUT_SECONDS": "٠",
+      "GUERITE_LIFECYCLE_HOOKS": " yEs ",
+      "GUERITE_HOOK_TIMEOUT_SECONDS": " +١_２ ",
+      "GUERITE_PRE_CHECK_LABEL": " keep spaces ",
+      "GUERITE_PRE_UPDATE_LABEL": " keep spaces ",
+      "GUERITE_POST_UPDATE_LABEL": " keep spaces ",
+      "GUERITE_POST_CHECK_LABEL": " keep spaces ",
+      "GUERITE_PRE_UPDATE_TIMEOUT_LABEL": " keep spaces ",
+      "GUERITE_POST_UPDATE_TIMEOUT_LABEL": " keep spaces ",
+      "GUERITE_HTTP_API": " yEs ",
+      "GUERITE_HTTP_API_HOST": " keep spaces ",
+      "GUERITE_HTTP_API_PORT": " +١_２ ",
+      "GUERITE_HTTP_API_TOKEN": "\t chosen synthetic \n",
+      "GUERITE_HTTP_API_METRICS": " yEs ",
+      "GUERITE_RUN_ONCE": " yEs "
+    }
+  },
+  {
+    "name": "blank and invalid values",
+    "env": {
+      "DOCKER_HOST": "",
+      "GUERITE_PRUNE_TIMEOUT_SECONDS": "-99",
+      "GUERITE_STOP_TIMEOUT_SECONDS": "-1",
+      "GUERITE_NOTIFICATIONS": " ,, ",
+      "GUERITE_HTTP_API": "perhaps",
+      "GUERITE_HTTP_API_PORT": "8__0",
+      "GUERITE_HTTP_API_TOKEN": " \u001c ",
+      "GUERITE_PUSHOVER_TOKEN": "",
+      "GUERITE_INCLUDE_CONTAINERS": "",
+      "GUERITE_STATE_FILE": "  spaced  "
+    }
+  },
+  {
+    "name": "all notification events and signed values",
+    "env": {
+      "GUERITE_NOTIFICATIONS": " update, ALL ,unknown",
+      "GUERITE_RESTART_RETRY_LIMIT": "-3",
+      "GUERITE_STOP_TIMEOUT_SECONDS": "-0",
+      "GUERITE_HOOK_TIMEOUT_SECONDS": "-9_223_372_036_854_775_808",
+      "GUERITE_PRUNE_TIMEOUT_SECONDS": "-100000000000000000000",
+      "GUERITE_DRY_RUN": " OFF "
+    }
+  },
+  {
+    "name": "oversized digit run rejected by Python conversion",
+    "env": {},
+    "repeat_digits": 4301
+  }
+]
