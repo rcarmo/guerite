@@ -328,8 +328,45 @@ func (m *Monitor) waitHealthy(ctx context.Context, id, name string) (string, boo
 	return status, false
 }
 
+func (m *Monitor) restoreOriginal(ctx context.Context, old docker.Container, name, oldName string, oldRenamed bool) bool {
+	live, err := m.docker.Inspect(ctx, old.ID)
+	if err != nil || live.ID != old.ID || live.ImageID != old.ImageID {
+		return false
+	}
+	start := !live.Running()
+	switch live.Name {
+	case name:
+		// A Docker response can be lost after the rename commits. The original
+		// is already canonical, so prove identity and running state without
+		// assuming the client observed the response.
+	case oldName:
+		if !oldRenamed {
+			current, currentErr := m.docker.Inspect(ctx, name)
+			if currentErr == nil && current.Name == name && (current.ID != old.ID || current.ImageID != old.ImageID) {
+				return false
+			}
+			if currentErr != nil && !docker.NotFound(currentErr) {
+				return false
+			}
+		}
+		if err := m.docker.Rename(ctx, old.ID, name); err != nil {
+			return false
+		}
+		start = oldRenamed || !live.Running()
+	default:
+		return false
+	}
+	if !start {
+		return true
+	}
+	if err := m.docker.Start(ctx, old.ID); err != nil {
+		slog.Warn("Restored container name but start failed", "name", name, "error", err)
+		return false
+	}
+	return true
+}
+
 func (m *Monitor) rollback(ctx context.Context, old docker.Container, name, oldName, newID, newName, image string, oldRenamed, promoted bool) bool {
-	oldID := old.ID
 	ok := true
 	if newID != "" {
 		expected := newName
@@ -346,14 +383,8 @@ func (m *Monitor) rollback(ctx context.Context, old docker.Container, name, oldN
 			}
 		}
 	}
-	if oldRenamed {
-		if _, err := m.proveImage(ctx, oldID, oldName, old.ImageID); err != nil || m.docker.Rename(ctx, oldID, name) != nil {
-			return false
-		}
-		if err := m.docker.Start(ctx, oldID); err != nil {
-			slog.Warn("Restored container name but start failed", "name", name, "error", err)
-			return false
-		}
+	if !m.restoreOriginal(ctx, old, name, oldName, oldRenamed) {
+		return false
 	}
 	return ok
 }
