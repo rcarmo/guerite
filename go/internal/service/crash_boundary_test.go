@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rcarmo/guerite/go/internal/docker"
+	"github.com/rcarmo/guerite/go/internal/state"
 )
 
 type crashBoundaryEngine struct {
@@ -26,8 +27,8 @@ type crashBoundaryEngine struct {
 }
 
 const (
-	crashOldID = "old-0001"
-	crashNewID = "new-0001"
+	crashOldID = "0123456789abcdef"
+	crashNewID = "fedcba9876543210"
 )
 
 func newCrashBoundaryEngine(blocked string) *crashBoundaryEngine {
@@ -83,7 +84,7 @@ func (e *crashBoundaryEngine) Serve(w http.ResponseWriter, r *http.Request, path
 	switch r.Method + " " + path {
 	case "GET /containers/json":
 		_ = json.NewEncoder(w).Encode(e.rows())
-	case "POST /containers/old-0001/rename":
+	case "POST /containers/" + crashOldID + "/rename":
 		next := r.URL.Query().Get("name")
 		e.mu.Lock()
 		occupied := e.newExists && e.newName == next
@@ -108,40 +109,44 @@ func (e *crashBoundaryEngine) Serve(w http.ResponseWriter, r *http.Request, path
 			return
 		}
 		_ = json.NewEncoder(w).Encode(docker.Object{"Id": crashNewID})
-	case "POST /containers/old-0001/stop":
+	case "POST /containers/" + crashOldID + "/stop":
 		e.mu.Lock()
 		e.oldRunning = false
 		e.mu.Unlock()
 		e.block(w, r, "stop")
-	case "POST /containers/old-0001/start":
+	case "POST /containers/" + crashOldID + "/start":
 		e.mu.Lock()
 		e.oldRunning = true
 		e.mu.Unlock()
-	case "POST /containers/new-0001/start":
+	case "POST /containers/" + crashNewID + "/start":
 		e.mu.Lock()
 		e.newRunning = true
 		e.mu.Unlock()
 		e.block(w, r, "new-start")
-	case "POST /containers/new-0001/rename":
+	case "POST /containers/" + crashNewID + "/rename":
 		e.mu.Lock()
 		e.newName = r.URL.Query().Get("name")
 		e.mu.Unlock()
 		e.block(w, r, "new-rename")
-	case "DELETE /containers/new-0001":
+	case "DELETE /containers/" + crashNewID:
 		e.mu.Lock()
 		e.newExists = false
 		e.newName = ""
 		e.mu.Unlock()
-	case "DELETE /containers/old-0001":
+	case "DELETE /containers/" + crashOldID:
 		e.mu.Lock()
 		e.removedOld = true
 		e.oldExists = false
 		e.mu.Unlock()
-	case "GET /containers/old-0001/json":
+	case "GET /containers/" + crashOldID + "/json":
 		e.writeInspect(w, crashOldID)
-	case "GET /containers/new-0001/json":
+	case "GET /containers/" + crashNewID + "/json":
 		e.writeInspect(w, crashNewID)
 	case "GET /containers/app/json":
+		e.block(w, r, "post-promote-inspect")
+		if e.blocked == "post-promote-inspect" && e.once {
+			return
+		}
 		e.writeInspectName(w, "app")
 	default:
 		fmt.Fprintf(w, `{"message":"unexpected Engine operation %s %s"}`, r.Method, path)
@@ -208,6 +213,7 @@ func TestUpgradeTimeoutRestartBoundaries(t *testing.T) {
 		{"old stop committed", "stop", crashOldID, ""},
 		{"new start committed", "new-start", crashOldID, ""},
 		{"new rename committed", "new-rename", crashNewID, crashOldID},
+		{"post-promotion proof timed out", "post-promote-inspect", crashOldID, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -255,6 +261,60 @@ func TestUpgradeTimeoutRestartBoundaries(t *testing.T) {
 			var restartLog []string
 			restarted.recover(t.Context(), &restartLog)
 			assertCrashBoundaryState(t, stateful, tc.wantCanonical, tc.wantTemp)
+		})
+	}
+}
+
+func TestRestartReconcilesInProgressUpgradeBoundaries(t *testing.T) {
+	cases := []struct {
+		name                    string
+		oldName, newName        string
+		oldRunning, newRunning  bool
+		newExists               bool
+		wantCanonical, wantTemp string
+	}{
+		{"original renamed", "app-guerite-old-01234567", "", true, false, false, crashOldID, ""},
+		{"replacement created", "app-guerite-old-01234567", "app-guerite-new-01234567", false, false, true, crashOldID, ""},
+		{"replacement started", "app-guerite-old-01234567", "app-guerite-new-01234567", false, true, true, crashOldID, ""},
+		{"replacement promoted", "app-guerite-old-01234567", "app", false, true, true, crashNewID, crashOldID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := fixtureSettings(t)
+			s.UpgradeStallTimeoutSeconds = 10
+			stateful := newCrashBoundaryEngine("")
+			stateful.mu.Lock()
+			stateful.oldName, stateful.newName = tc.oldName, tc.newName
+			stateful.oldRunning, stateful.newRunning, stateful.newExists = tc.oldRunning, tc.newRunning, tc.newExists
+			stateful.mu.Unlock()
+			server := mockEngine(t, stateful.Serve)
+			seed := fixtureMonitor(t, s, server)
+			started := seed.clock().Add(-time.Minute)
+			record := state.UpgradeState{
+				Status: "in-progress", BaseName: "app", OriginalImageID: "sha256:old",
+				TargetImageID: "sha256:target", StartedAt: &started,
+			}
+			if err := seed.track(crashOldID, record); err != nil {
+				t.Fatal(err)
+			}
+
+			restarted := fixtureMonitor(t, s, server)
+			if restarted.upgrades[crashOldID].Status != "in-progress" {
+				t.Fatalf("fresh process did not read in-progress journal: %#v", restarted.upgrades[crashOldID])
+			}
+			var logs []string
+			restarted.recover(t.Context(), &logs)
+			assertCrashBoundaryState(t, stateful, tc.wantCanonical, tc.wantTemp)
+			if _, retained := restarted.upgrades[crashOldID]; retained {
+				t.Fatal("reconciled process retained the in-memory journal")
+			}
+			persisted, err := restarted.store.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.Upgrades[crashOldID].Status != "failed" {
+				t.Fatalf("Python-compatible persisted status=%q", persisted.Upgrades[crashOldID].Status)
+			}
 		})
 	}
 }
