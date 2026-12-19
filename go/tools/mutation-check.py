@@ -32,6 +32,18 @@ CASES = (
     ("recovery-scope", "recovery.go", "!m.matchesContainerFilters(live, name) || noRestart(live, m.settings) || record.TargetImageID",
      "noRestart(live, m.settings) || record.TargetImageID",
      "TestStalledRollbackDoesNotRemoveForeignReplacement", "rollback mutated foreign replacement"),
+    ("expected-alert-dedup", "expected.go", "age >= grace && !entry.AlertClaimed &&",
+     "age >= grace &&",
+     "TestExpectedAlertOnlyGraceDedupAndRecovery", "duplicate outage notice count"),
+    ("expected-identity-proof", "expected.go", "live.Name != name || live.ImageID ==",
+     "live.ImageID ==",
+     "TestExpectedStartObservesIdentityDriftBeforeMutation", "start ran after"),
+    ("expected-no-restart", "expected.go", "|| target.NoRestart || m.settings.DryRun",
+     "|| false || m.settings.DryRun",
+     "TestExpectedRestartBlocksUnsafeModes/no-restart-target", "unsafe mode allowed"),
+    ("expected-delivery-progress", "expected.go", "if progress.Pushover && progress.Webhook {",
+     "if progress.Pushover {",
+     "TestExpectedNotificationFailureRetainsProgressAcrossRestart", "failed delivery lost outage claim"),
 )
 
 

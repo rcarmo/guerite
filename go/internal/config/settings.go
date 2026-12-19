@@ -61,6 +61,7 @@ type Settings struct {
 	HTTPAPIToken                *string  `json:"http_api_token"`
 	HTTPAPIMetrics              bool     `json:"http_api_metrics"`
 	RunOnce                     bool     `json:"run_once"`
+	ExpectedContainers          string   `json:"-"`
 }
 
 // Load reads the environment through lookup. A nil lookup uses os.LookupEnv.
@@ -123,6 +124,7 @@ func Load(lookup func(string) (string, bool)) (Settings, error) {
 		HTTPAPIToken:                r.trimmed("GUERITE_HTTP_API_TOKEN", nil),
 		HTTPAPIMetrics:              r.boolean("GUERITE_HTTP_API_METRICS", false),
 		RunOnce:                     r.boolean("GUERITE_RUN_ONCE", false),
+		ExpectedContainers:          r.raw("GUERITE_EXPECTED_CONTAINERS", ""),
 	}
 	if err := errors.Join(r.issues...); err != nil {
 		return Settings{}, err

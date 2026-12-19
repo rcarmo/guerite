@@ -39,6 +39,11 @@ type Monitor struct {
 	warned, backoffWarned, created, knownIDs, knownNames, pending map[string]bool
 	knownInitialized                                              bool
 	lastDetect                                                    time.Time
+	expectedConfig                                                config.ExpectedContainersConfig
+	expectedStore                                                 state.ExpectedStateStore
+	expectedJournal                                               state.ExpectedJournal
+	expectedDisabled                                              bool
+	expectedNext                                                  time.Time
 }
 
 func New(settings config.Settings, engine *docker.Client) (*Monitor, error) {
@@ -53,9 +58,28 @@ func New(settings config.Settings, engine *docker.Client) (*Monitor, error) {
 		}
 		slog.Warn("Some state could not be loaded", "error", err)
 	}
+	expectedConfig, err := config.ParseExpectedContainers(settings.ExpectedContainers)
+	if err != nil {
+		return nil, err
+	}
+	expectedStore, expectedStoreErr := state.NewExpectedStateStore(settings.StateFile)
+	expectedDisabled := expectedStoreErr != nil
+	expectedJournal := state.NewExpectedJournal()
+	if !expectedDisabled {
+		loaded, loadErr := expectedStore.Load()
+		if loadErr != nil {
+			expectedDisabled = true
+			slog.Warn("Expected-container monitoring disabled", "error", loadErr)
+		} else {
+			expectedJournal = loaded
+		}
+	} else {
+		slog.Warn("Expected-container monitoring disabled", "error", expectedStoreErr)
+	}
 	hostname, _ := os.Hostname()
 	m := &Monitor{settings: settings, docker: engine, store: store, clock: func() time.Time { return time.Now().UTC() }, title: "Guerite on " + hostname,
-		upgrades: snapshot.Upgrades, warned: map[string]bool{}, backoffWarned: map[string]bool{}, created: map[string]bool{}, knownIDs: set(snapshot.Known.IDs), knownNames: set(snapshot.Known.Names), pending: map[string]bool{}}
+		upgrades: snapshot.Upgrades, warned: map[string]bool{}, backoffWarned: map[string]bool{}, created: map[string]bool{}, knownIDs: set(snapshot.Known.IDs), knownNames: set(snapshot.Known.Names), pending: map[string]bool{},
+		expectedConfig: expectedConfig, expectedStore: expectedStore, expectedJournal: expectedJournal, expectedDisabled: expectedDisabled}
 	m.knownInitialized = len(m.knownIDs)+len(m.knownNames) > 0
 	for id, until := range snapshot.HealthBackoff {
 		m.policy.DeferHealth(id, until)

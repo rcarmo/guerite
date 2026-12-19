@@ -20,12 +20,20 @@ The shared policy timelines call the real Python helpers with synthetic state an
 - Recovery names retain Python's extended/legacy format order, greedy base name, nested suffix stripping and decimal values. Go applies the default 4,300-digit Python conversion limit and does not truncate valid integers to machine words.
 - An unsuccessful stalled-recovery inspect keeps the journal's fallback name verbatim. A successful inspect with an empty name strips recovery suffixes from that fallback. Manual reconciliation requires image evidence and does not clear an ambiguous failed upgrade. The Python oracle invokes both real recovery functions with fake inspect and mutation boundaries.
 - The three paths use Python's global `.json` replacement, including in directory names. The store refuses lexical aliases, resolved-parent aliases, hard-link aliases, and symlink leaves before touching state. Use one controller with exclusive ownership of the state directory.
-- The store reads Python health deadlines, known-container sets, and upgrade journals. It returns valid data alongside diagnostics for rejected entries, following the Rust checks for malformed types or timezone-naive timestamps. It does not implement the Rust-only expected-container journal.
+- The store reads Python health deadlines, known-container sets and upgrade journals. It returns valid data alongside diagnostics for rejected entries, following the Rust checks for malformed types or timezone-naive timestamps. Expected-container state uses a separate `<state>_expected.json` sidecar with Rust-compatible schema version 1, so enabling it does not alter Python's three state files.
 - Health and upgrade journal updates can be written separately before later effects. Each Linux write uses a private temporary file, file sync, same-directory rename, and directory sync. The files are replaced individually, not as one transaction. Go and Python can both read the files written by the other. The ordinary flush keeps an absent empty health file absent.
 
 ## Environment settings
 
-[`internal/config`](internal/config) loads the 51 fields of Python's [`Settings`](../guerite/config.py). A reader function keeps the environment injectable and preserves the distinction between absent, explicitly empty, and whitespace-trimmed settings. The fixtures compare the whole struct against Python with synthetic values. Integer settings outside Go's signed 64-bit range return a startup error without exposing the value; a caller must stop on error. Do not log the settings struct, which can contain HTTP and notification credentials.
+[`internal/config`](internal/config) loads the 51 fields of Python's [`Settings`](../guerite/config.py), plus the Go-only `GUERITE_EXPECTED_CONTAINERS` setting. The Python subset remains byte-for-byte comparable through the synthetic parity fixtures. The Go-only value does not enter those fixtures or the Python state files.
+
+`GUERITE_EXPECTED_CONTAINERS` accepts up to 65,536 bytes of strict JSON. An absent or blank value enables label discovery with defaults: poll 60 seconds, grace 120 seconds, start timeout 30 seconds, retry backoff 60 seconds and three attempts. Containers can opt in with `guerite.expected.notify=true` or `guerite.expected.restart=true`. Explicit targets use this shape:
+
+```json
+{"poll_seconds":60,"grace_seconds":120,"start_timeout_seconds":30,"start_backoff_seconds":60,"start_attempt_limit":3,"targets":[{"name":"memento","grace_seconds":300,"maintenance":false,"recover":true,"no_restart":false}]}
+```
+
+Names are exact Docker names. `recover` starts an existing stopped container after grace; it never recreates, pulls, renames or changes Docker policy. Target and container `no_restart`, `monitor_only`, `dry_run` and global `no_restart` modes block the start. Missing and unhealthy targets remain alert-only. Notification delivery requires `restart` or `all` in `GUERITE_NOTIFICATIONS`. An explicit target defaults to notifications enabled; label `guerite.expected.notify=false` suppresses them. Label `guerite.expected.restart=true` can opt an otherwise discovered container into start recovery.
 
 ## Docker-event policy
 
@@ -36,7 +44,7 @@ The shared policy timelines call the real Python helpers with synthetic state an
 - [`cmd/guerite`](cmd/guerite) loads settings and handles `SIGINT` and `SIGTERM`. Build with `cd go && go build -o /tmp/guerite ./cmd/guerite`. Use one controller per state directory. `GUERITE_RUN_ONCE=true` executes one scan and exits; it does not prevent mutations.
 - [`internal/schedule`](internal/schedule) evaluates croniter field order, aliases, optional seconds/year, day selectors, and IANA timezones. It chooses the first job on ties, handles spring-forward gaps and repeated fall-back times, and falls back to a five-minute wait without eligible schedules. As in Python, prune runs only when a scan lands on its cron slot.
 - [`internal/docker`](internal/docker) negotiates the Engine API over Unix sockets, TCP or HTTP(S). Registry pulls can use the local Docker config and credential helpers. SSH, Windows named pipes and legacy `.dockercfg` are outside this Linux port.
-- [`internal/service`](internal/service) selects opted-in workloads, orders dependencies, and runs updates, recreates, restarts, health actions, recovery and pruning from one scan loop. It sends Pushover and webhook notices and serves `POST /v1/update` and `GET`/`HEAD /v1/metrics` when enabled. An accepted POST wakes a scan; it does not bypass cron, labels or cooldowns.
+- [`internal/service`](internal/service) selects opted-in workloads, orders dependencies, and runs updates, recreates, restarts, health actions, recovery and pruning from one scan loop. It sends Pushover and webhook notices and serves `POST /v1/update` and `GET`/`HEAD /v1/metrics` when enabled. An accepted POST wakes a scan; it does not bypass cron, labels or cooldowns. The expected-container tick runs at startup and at its own poll interval, independently of schedule wakeups. It persists outage, delivery and bounded start-attempt state before effects, retries undelivered notices and sends one outage and recovery notice per persisted outage.
 
 ### Fail-closed differences
 

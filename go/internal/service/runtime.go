@@ -105,6 +105,10 @@ func (m *Monitor) run(ctx context.Context) error {
 	reason := "startup"
 	for ctx.Err() == nil {
 		now := m.clock().In(loc)
+		m.reconcileExpected(ctx, now.UTC())
+		if ctx.Err() != nil {
+			break
+		}
 		selected := m.selectContainers(ctx)
 		if ctx.Err() != nil {
 			break
@@ -138,6 +142,12 @@ func (m *Monitor) run(ctx context.Context) error {
 		}
 		next := schedule.NextWakeup(entries, now, 5*time.Minute)
 		delay := seconds(max(1, int64(math.Ceil(next.At.Sub(m.clock()).Seconds()))))
+		if expectedAt, ok := m.expectedNextWake(); ok {
+			expectedDelay := seconds(max(1, int64(math.Ceil(expectedAt.Sub(m.clock()).Seconds()))))
+			if expectedDelay < delay {
+				delay = expectedDelay
+			}
+		}
 		slog.Info("Next check", "at", next.At, "in", delay, "container", next.Name, "label", next.Label)
 		timer := time.NewTimer(delay)
 		select {
@@ -246,28 +256,30 @@ func (m *Monitor) notify(ctx context.Context, message string, pushoverOnly bool)
 	}
 }
 
-func postNotice(ctx context.Context, endpoint, contentType string, body []byte, secure bool) {
+func postNotice(ctx context.Context, endpoint, contentType string, body []byte, secure bool) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Host == "" || u.User != nil || u.Scheme != "https" && (secure || u.Scheme != "http") {
 		slog.Warn("Invalid notification endpoint")
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
 		slog.Warn("Invalid notification request")
-		return
+		return false
 	}
 	req.Header.Set("Content-Type", contentType)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
 		slog.Warn("Notification request failed")
-		return
+		return false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		slog.Warn("Notification rejected", "status", resp.StatusCode)
+		return false
 	}
+	return true
 }
