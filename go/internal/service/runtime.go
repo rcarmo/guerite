@@ -154,6 +154,10 @@ func (m *Monitor) run(ctx context.Context) error {
 }
 
 func (m *Monitor) listen(ctx context.Context, wake func()) {
+	m.listenWithWait(ctx, wake, wait)
+}
+
+func (m *Monitor) listenWithWait(ctx context.Context, wake func(), retryWait func(context.Context, time.Duration) bool) {
 	var backoff events.ReconnectBackoff
 	for ctx.Err() == nil {
 		// Use a separately negotiated client, as the Python listener does.
@@ -172,7 +176,7 @@ func (m *Monitor) listen(ctx context.Context, wake func()) {
 		}
 		delay := backoff.Disconnected()
 		slog.Debug("Docker event stream disconnected", "in", delay, "error", err)
-		if !wait(ctx, delay) {
+		if !retryWait(ctx, delay) {
 			return
 		}
 	}

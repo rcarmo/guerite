@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -185,5 +187,63 @@ func TestLifecycleHookFailureNotificationAndDryRun(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(ops, []string{"POST /containers/fixture/exec", "POST /exec/exec-id/start", "GET /exec/exec-id/json"}) || !slices.Equal(log, []string{"pre-update hook failed for app (exit 7)"}) {
 		t.Fatalf("effects %v, notices %v", ops, log)
+	}
+}
+
+func TestEventListenerReconnectsAfterEOFAndResetsOnTraffic(t *testing.T) {
+	var attempts atomic.Int32
+	var requests sync.Mutex
+	server := mockEngine(t, func(w http.ResponseWriter, r *http.Request, path string) {
+		if path != "/events" {
+			t.Errorf("unexpected event route %s", path)
+			http.NotFound(w, r)
+			return
+		}
+		attempt := attempts.Add(1)
+		switch attempt {
+		case 1:
+			return // EOF before any decoded event
+		case 2:
+			fmt.Fprintln(w, `{"Type":"network","Action":"connect","Actor":{"Attributes":{}}}`)
+			return // A decoded, unmonitored event still proves the stream recovered.
+		case 3:
+			fmt.Fprintln(w, `{"Type":"container","Action":"start","Actor":{"Attributes":{"name":"fixture","guerite.restart":"yes"}}}`)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			t.Errorf("unexpected fourth event connection")
+		}
+	})
+
+	s := fixtureSettings(t)
+	m := fixtureMonitor(t, s, server)
+	ctx, cancel := context.WithCancel(t.Context())
+	wakes := make(chan struct{}, 1)
+	var waits []time.Duration
+	go m.listenWithWait(ctx, func() {
+		select {
+		case wakes <- struct{}{}:
+		default:
+		}
+		cancel()
+	}, func(ctx context.Context, delay time.Duration) bool {
+		requests.Lock()
+		waits = append(waits, delay)
+		requests.Unlock()
+		return ctx.Err() == nil
+	})
+
+	select {
+	case <-wakes:
+	case <-time.After(3 * time.Second):
+		t.Fatal("recovered event listener did not deliver a monitored event")
+	}
+	requests.Lock()
+	defer requests.Unlock()
+	if attempts.Load() != 3 {
+		t.Fatalf("event connections=%d, want 3", attempts.Load())
+	}
+	if !reflect.DeepEqual(waits, []time.Duration{5 * time.Second, 5 * time.Second}) {
+		t.Fatalf("reconnect delays=%v; decoded traffic should reset the second delay", waits)
 	}
 }
