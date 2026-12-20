@@ -1,0 +1,44 @@
+{
+  "Scan": {
+    "Selected": [
+      "app"
+    ],
+    "Metrics": {
+      "containers_failed": 0,
+      "containers_scanned": 1,
+      "containers_updated": 1,
+      "scans_skipped": 0,
+      "scans_total": 1
+    }
+  },
+  "Evidence": {
+    "Effects": [
+      "rename:id-app:app-guerite-old-id-app",
+      "create:app-guerite-new-id-app",
+      "stop:id-app",
+      "start:replacement",
+      "rename:replacement:app",
+      "remove:id-app"
+    ],
+    "Notices": [
+      "Recreating app (scheduled recreate) (test.invalid/app:stable)\nStopping container app (old-image)\nCreated container app (test.invalid/app:stable)"
+    ],
+    "Containers": {
+      "replacement": [
+        "/app",
+        "sha256:old-image",
+        "running"
+      ]
+    },
+    "Known": {
+      "container_ids": [
+        "id-app"
+      ],
+      "container_names": [
+        "app"
+      ]
+    },
+    "Health": {},
+    "Upgrades": {}
+  }
+}

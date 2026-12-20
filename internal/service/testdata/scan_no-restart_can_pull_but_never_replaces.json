@@ -1,0 +1,39 @@
+{
+  "Scan": {
+    "Selected": [
+      "app"
+    ],
+    "Metrics": {
+      "containers_failed": 0,
+      "containers_scanned": 1,
+      "containers_updated": 0,
+      "scans_skipped": 0,
+      "scans_total": 1
+    }
+  },
+  "Evidence": {
+    "Effects": [
+      "pull"
+    ],
+    "Notices": [
+      "Found new test.invalid/app:stable image\nUpdate available for app but no-restart enabled"
+    ],
+    "Containers": {
+      "id-app": [
+        "/app",
+        "sha256:old-image",
+        "running"
+      ]
+    },
+    "Known": {
+      "container_ids": [
+        "id-app"
+      ],
+      "container_names": [
+        "app"
+      ]
+    },
+    "Health": {},
+    "Upgrades": {}
+  }
+}

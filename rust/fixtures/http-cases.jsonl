@@ -1,5 +1,0 @@
-{"name":"metrics-unauthorized","method":"GET","path":"/v1/metrics"}
-{"name":"metrics-authorized","method":"GET","path":"/v1/metrics","headers":{"Authorization":"Bearer guerite-fixture-token"}}
-{"name":"update-unauthorized","method":"POST","path":"/v1/update"}
-{"name":"update-authorized","method":"POST","path":"/v1/update","headers":{"Authorization":"Bearer guerite-fixture-token"}}
-{"name":"metrics-after-trigger","method":"GET","path":"/v1/metrics","headers":{"Authorization":"Bearer guerite-fixture-token"}}

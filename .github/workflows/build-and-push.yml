@@ -276,7 +276,7 @@ jobs:
           bearer=$(curl --fail-with-body --silent --show-error \
             --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
             "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+            | jq -er '.token')
           [[ -n "$bearer" ]] || { echo "Registry bearer token was absent" >&2; exit 1; }
           typed_manifest_status() {
             local reference=$1 prefix=$2
@@ -338,7 +338,7 @@ jobs:
           bearer=$(curl --fail-with-body --silent --show-error \
             --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
             "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+            | jq -er '.token')
           code=$(curl --silent --show-error \
             --output /tmp/immutable-absence.body \
             --write-out '%{http_code}' \
@@ -410,7 +410,7 @@ jobs:
           bearer=$(curl --fail-with-body --silent --show-error \
             --user "${REGISTRY_USER}:${REGISTRY_PASSWORD}" \
             "https://${REGISTRY}/token?service=${REGISTRY}&scope=repository:${IMAGE_NAME}:pull" \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+            | jq -er '.token')
           typed_manifest() {
             local reference=$1 prefix=$2 code
             code=$(curl --silent --show-error \

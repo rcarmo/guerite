@@ -1,0 +1,59 @@
+{
+  "Scan": {
+    "Selected": [
+      "api"
+    ],
+    "Metrics": {
+      "containers_failed": 0,
+      "containers_scanned": 1,
+      "containers_updated": 1,
+      "scans_skipped": 0,
+      "scans_total": 1
+    }
+  },
+  "Evidence": {
+    "Effects": [
+      "restart:id-api"
+    ],
+    "Notices": [
+      "Restarted api (scheduled restart) (test.invalid/app:stable)"
+    ],
+    "Containers": {
+      "id-api": [
+        "/api",
+        "sha256:old-image",
+        "running"
+      ],
+      "id-aux": [
+        "/aux",
+        "sha256:old-image",
+        "running"
+      ],
+      "id-db": [
+        "/db",
+        "sha256:old-image",
+        "running"
+      ],
+      "id-dev": [
+        "/dev",
+        "sha256:old-image",
+        "running"
+      ],
+      "id-no_scope": [
+        "/no_scope",
+        "sha256:old-image",
+        "running"
+      ]
+    },
+    "Known": {
+      "container_ids": [
+        "id-api"
+      ],
+      "container_names": [
+        "api"
+      ]
+    },
+    "Health": {},
+    "Upgrades": {}
+  }
+}

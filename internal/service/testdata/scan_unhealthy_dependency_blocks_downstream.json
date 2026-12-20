@@ -1,0 +1,43 @@
+{
+  "Scan": {
+    "Selected": [
+      "db",
+      "api"
+    ],
+    "Metrics": {
+      "containers_failed": 0,
+      "containers_scanned": 2,
+      "containers_updated": 0,
+      "scans_skipped": 0,
+      "scans_total": 1
+    }
+  },
+  "Evidence": {
+    "Effects": null,
+    "Notices": null,
+    "Containers": {
+      "id-api": [
+        "/api",
+        "sha256:old-image",
+        "running"
+      ],
+      "id-db": [
+        "/db",
+        "sha256:old-image",
+        "running"
+      ]
+    },
+    "Known": {
+      "container_ids": [
+        "id-api",
+        "id-db"
+      ],
+      "container_names": [
+        "api",
+        "db"
+      ]
+    },
+    "Health": {},
+    "Upgrades": {}
+  }
+}

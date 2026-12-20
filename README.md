@@ -73,7 +73,7 @@ Configure Guerite using environment variables. Here are the most commonly used:
 | `GUERITE_WEBHOOK_URL`    | unset    | Webhook URL for JSON POST notifications.                                                                 |
 | `GUERITE_EXPECTED_CONTAINERS` | unset | JSON expected-container alerts and optional stopped-container recovery. |
 
-For a complete list of all configuration options, see [Configuration Reference](docs/CONFIGURATION.md).
+See the [configuration reference](docs/CONFIGURATION.md) and [expected-container setup](docs/GO.md#expected-containers).
 
 ## Container labels
 
@@ -238,19 +238,11 @@ The compose file sets `DOCKER_HOST=tcp://remote-docker-host:2376`, enables TLS v
 
 ### Using an SSH tunnel instead of exposing TCP
 
-If you prefer an SSH tunnel, forward the remote socket locally and point `DOCKER_HOST` at the local port:
-
-```bash
-ssh -N -L 2376:/var/run/docker.sock user@remote-host
-DOCKER_HOST=tcp://localhost:2376 DOCKER_TLS_VERIFY=0 docker compose -f docker-compose.remote.yml up -d --build
-```
-
 ## Running from source
 
 You can run Guerite without containers:
 
 ```bash
-cd go
 go run ./cmd/guerite
 ```
 

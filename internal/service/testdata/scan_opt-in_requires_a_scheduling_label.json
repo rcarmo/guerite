@@ -1,0 +1,29 @@
+{
+  "Scan": {
+    "Selected": [],
+    "Metrics": {
+      "containers_failed": 0,
+      "containers_scanned": 0,
+      "containers_updated": 0,
+      "scans_skipped": 1,
+      "scans_total": 1
+    }
+  },
+  "Evidence": {
+    "Effects": null,
+    "Notices": null,
+    "Containers": {
+      "id-app": [
+        "/app",
+        "sha256:old-image",
+        "running"
+      ]
+    },
+    "Known": {
+      "container_ids": [],
+      "container_names": []
+    },
+    "Health": {},
+    "Upgrades": {}
+  }
+}
