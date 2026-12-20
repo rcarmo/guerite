@@ -4,7 +4,7 @@
 
 > _A guerite is a small, enclosed structure used for temporary or makeshift purposes, while a [watchtower](https://github.com/containrrr/watchtower) is a tall, elevated structure used for permanent or sturdy purposes._
 
-Guerite is a [watchtower](https://github.com/containrrr/watchtower) alternative that evolved from a quick hack I started when I realized it wasn't being maintained anymore (hence the name). It is designed to be simple, reliable, and easy to configure.
+Guerite ships as a native Go binary. It is a [watchtower](https://github.com/containrrr/watchtower) alternative that evolved from a quick hack I started when I realized it wasn't being maintained anymore (hence the name). It is designed to be simple, reliable, and easy to configure.
 
 It watches Docker containers with specific labels, pulls their base images when updates are available, and restarts the containers. It can also regularly prune stale images.
 
@@ -15,7 +15,7 @@ For notifications, it provides only Pushover and webhook functionality.
 ## Requirements
 
 - Docker API access (local socket or remote TCP/TLS endpoint)
-- Python 3.9+ (if running from source) or Docker (to build and run the container image)
+- Go 1.24+ (if running from source) or Docker (to build and run the container image)
 - Optional: Pushover token/user or webhook URL for notifications
 
 ## Image Repository
@@ -71,6 +71,7 @@ Configure Guerite using environment variables. Here are the most commonly used:
 | `GUERITE_PUSHOVER_TOKEN` | unset    | Pushover app token for notifications.                                                                    |
 | `GUERITE_PUSHOVER_USER`  | unset    | Pushover user/group key for notifications.                                                               |
 | `GUERITE_WEBHOOK_URL`    | unset    | Webhook URL for JSON POST notifications.                                                                 |
+| `GUERITE_EXPECTED_CONTAINERS` | unset | JSON expected-container alerts and optional stopped-container recovery. |
 
 For a complete list of all configuration options, see [Configuration Reference](docs/CONFIGURATION.md).
 
@@ -249,8 +250,8 @@ DOCKER_HOST=tcp://localhost:2376 DOCKER_TLS_VERIFY=0 docker compose -f docker-co
 You can run Guerite without containers:
 
 ```bash
-pip install -e .
-python -m guerite
+cd go
+go run ./cmd/guerite
 ```
 
 Ensure `DOCKER_HOST` and optional Pushover variables are set in the environment.

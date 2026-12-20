@@ -67,6 +67,11 @@ type Container struct {
 	Data              Object
 }
 
+func (c Container) LabelValue(key string) (string, bool) {
+	value, ok := c.Data.Object("Config").Object("Labels")[key].(string)
+	return value, ok
+}
+
 func (c Container) Labels() map[string]string {
 	labels := make(map[string]string)
 	for key, value := range c.Data.Object("Config").Object("Labels") {

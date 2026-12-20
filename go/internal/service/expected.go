@@ -76,9 +76,8 @@ func mergeExpectedTargets(cfg config.ExpectedContainersConfig, journal state.Exp
 		all[name] = expectedTarget{ExpectedContainer: config.ExpectedContainer{Name: name}}
 	}
 	for _, c := range containers {
-		labels := c.Labels()
-		_, notify := labels[config.ExpectedNotifyLabel]
-		_, restart := labels[config.ExpectedRestartLabel]
+		_, notify := c.LabelValue(config.ExpectedNotifyLabel)
+		_, restart := c.LabelValue(config.ExpectedRestartLabel)
 		if explicit[c.Name] || !notify && !restart {
 			continue
 		}
@@ -108,10 +107,9 @@ func (m *Monitor) observeExpected(containers []docker.Container, name string) ex
 		return expectedObservation{Condition: state.ExpectedMissing}
 	case 1:
 		c := matches[0]
-		labels := c.Labels()
 		for _, key := range []string{config.ExpectedNotifyLabel, config.ExpectedRestartLabel} {
-			if _, exists := labels[key]; exists {
-				if _, valid := expectedLabelValue(labels[key]); !valid {
+			if value, exists := c.LabelValue(key); exists {
+				if _, valid := expectedLabelValue(value); !valid {
 					return expectedObservation{Condition: state.ExpectedUnknown, Hold: true, Detail: fmt.Sprintf("invalid boolean label %s", key)}
 				}
 			}
@@ -149,14 +147,13 @@ func expectedLabelValue(value string) (bool, bool) {
 func (m *Monitor) reconcileOneExpected(ctx context.Context, now time.Time, target expectedTarget, observed expectedObservation) error {
 	entry := m.expectedJournal.Targets[target.Name]
 	if observed.Container.ID != "" {
-		labels := observed.Container.Labels()
-		if value, present := labels[config.ExpectedNotifyLabel]; present {
+		if value, present := observed.Container.LabelValue(config.ExpectedNotifyLabel); present {
 			parsed, _ := expectedLabelValue(value)
 			entry.LabelNotify, entry.NotificationOverride = boolPointer(parsed), boolPointer(parsed)
 		} else {
 			entry.LabelNotify, entry.NotificationOverride = nil, nil
 		}
-		if value, present := labels[config.ExpectedRestartLabel]; present {
+		if value, present := observed.Container.LabelValue(config.ExpectedRestartLabel); present {
 			parsed, _ := expectedLabelValue(value)
 			entry.LabelRestart, entry.RestartOverride = boolPointer(parsed), boolPointer(parsed)
 		} else {

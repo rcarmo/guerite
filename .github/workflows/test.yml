@@ -23,5 +23,15 @@ jobs:
           pip install -e .
           pip install pytest
 
-      - name: Run tests
+      - name: Run Python oracle tests
         run: python -m pytest tests/ -v
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Run Go tests
+        working-directory: go
+        run: go test -race ./...
